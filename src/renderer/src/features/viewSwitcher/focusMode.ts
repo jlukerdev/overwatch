@@ -61,3 +61,32 @@ export function focusModeAlerts(
   }
   return alerts
 }
+
+/** Focus mode's one exit control: what it says and what a press leaves (WIN-2). */
+export interface FocusExitControl {
+  /** The visible text. */
+  readonly text: string
+  /** `aria-label`, and `title` (plus the key hint when there is one). */
+  readonly name: string
+  /** Whether it shows the `F` keycap and `aria-keyshortcuts`: only when it leaves focus mode alone. */
+  readonly showsKey: boolean
+  /** Whether a press also asks main to leave full screen. */
+  readonly leavesFullScreen: boolean
+}
+
+/**
+ * The exit control for the window's state. Focus mode alone: "Exit focus mode" (F). Focus mode in
+ * a full-screen window: **one** control that leaves both, since the header's full-screen button is
+ * hidden with the header and two exits side by side read as a choice nobody needs. It has no key
+ * hint: `F` leaves only focus mode and the window stays full screen.
+ */
+export function focusExitControl(fullScreen: boolean): FocusExitControl {
+  return fullScreen
+    ? {
+        text: 'Exit full screen',
+        name: 'Exit full screen and focus mode',
+        showsKey: false,
+        leavesFullScreen: true,
+      }
+    : { text: 'Exit focus mode', name: 'Exit focus mode', showsKey: true, leavesFullScreen: false }
+}

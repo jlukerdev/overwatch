@@ -46,8 +46,8 @@
  * exit control, which is transparent until the pointer moves (`--revealed`, LiveScreen.tsx), it is
  * hovered, or it has keyboard focus. Hidden, it lets clicks through to the cell under it but stays
  * in the tab order. The badges come first so they do not shift when the exit control appears.
- * While the window is full screen, "Exit full screen" (WIN-2) follows it, as a second
- * `.focusBar__exit` with the same reveal.
+ * While the window is full screen, that one control reads "Exit full screen" and leaves both
+ * (WIN-2), with no keycap; it is the same `.focusBar__exit` with the same reveal.
  */
 .focusBar {
   display: flex;

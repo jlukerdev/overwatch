@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ConnectionPhase, ConnectionStatus, EndpointStatus } from '../../src/shared/ipc'
 import {
+  focusExitControl,
   focusModeAlerts,
   focusModeApplies,
   isFocusModeKey,
@@ -123,5 +124,25 @@ describe('focusModeAlerts (CON-5)', () => {
   it('shows nothing in RTSP mode, which uses neither endpoint (MODE-3)', () => {
     expect(focusModeAlerts(status('error', 'error'), 'rtsp')).toEqual([])
     expect(focusModeAlerts(status('unconfigured', 'disabled'), 'rtsp')).toEqual([])
+  })
+})
+
+describe('the exit control (WIN-2)', () => {
+  it('leaves focus mode alone, with its F hint, while the window is not full screen', () => {
+    expect(focusExitControl(false)).toEqual({
+      text: 'Exit focus mode',
+      name: 'Exit focus mode',
+      showsKey: true,
+      leavesFullScreen: false,
+    })
+  })
+
+  it('is one control that leaves full screen and focus mode, with no F hint, in full screen', () => {
+    expect(focusExitControl(true)).toEqual({
+      text: 'Exit full screen',
+      name: 'Exit full screen and focus mode',
+      showsKey: false,
+      leavesFullScreen: true,
+    })
   })
 })

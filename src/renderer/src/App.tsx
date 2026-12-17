@@ -40,7 +40,7 @@
 // **Full screen** (WIN-2, features/window/useFullScreen.ts). An icon-only button just before the
 // Settings gear makes the window full screen or leaves it; it follows the window's real state, so
 // View → Toggle Full Screen and the OS's own control move it too. In focus mode, with no header,
-// Live offers "Exit full screen" beside "Exit focus mode".
+// Live's one exit control leaves both full screen and focus mode while the window is full screen.
 //
 // **The two modes** (MODE-3, ./navScreens). Everything above is Protect mode. In RTSP mode the nav
 // is **Streams** then **Live**: there are no Cameras or Doors screens and no connection badges (no

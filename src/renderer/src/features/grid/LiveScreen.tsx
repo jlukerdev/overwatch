@@ -43,11 +43,13 @@
 // it leaves fill (FILL-1) and never focus mode. A press of either button moves the keyboard focus
 // to its counterpart, since the pressed one has just left the screen.
 //
-// **Full screen in focus mode** (WIN-2). The header's full-screen button is hidden with the header,
-// so while the window is full screen the bar also has an "Exit full screen" control after "Exit
-// focus mode", with the same look and the same reveal: shown on pointer movement for one idle
-// delay, always in the tab order, shown while it has keyboard focus. Once the window has left full
-// screen it is gone, so a press hands the keyboard focus to "Exit focus mode".
+// **Full screen in focus mode** (WIN-2; `focusExitControl` in ../viewSwitcher/focusMode.ts). The
+// header's full-screen button is hidden with the header, so while the window is full screen the
+// one exit control leaves both: it reads "Exit full screen" (named "Exit full screen and focus
+// mode"), has no `F` hint, and a press asks main to leave full screen (the header button's path,
+// toast on refusal included) and ends focus mode, handing the keyboard focus back to the
+// switcher's focus-mode button as any exit does. `F` still leaves only focus mode, and the window
+// stays full screen.
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import type { ConnectionStatus } from '@shared/ipc'
 import type { View } from '@shared/models'
@@ -76,7 +78,7 @@ import { ConnectionAlerts } from '../status/ConnectionBadge'
 import { SetupChecklist } from '../../ui/SetupChecklist'
 import { StatusLine } from '../../ui/StatusLine'
 import { ViewEditor } from '../viewEditor/ViewEditor'
-import { isFocusModeKey } from '../viewSwitcher/focusMode'
+import { focusExitControl, isFocusModeKey } from '../viewSwitcher/focusMode'
 import { ViewSwitcher } from '../viewSwitcher/ViewSwitcher'
 import { keyEventTarget } from '../viewSwitcher/viewShortcut'
 import { GridView } from './GridView'
@@ -151,14 +153,7 @@ function LiveWall({
     handFocus.current = false
     ;(focusMode ? exitButton : enterButton).current?.focus()
   }, [focusMode])
-  // WIN-2: set by a press of "Exit full screen"; "Exit focus mode" takes the focus once the window
-  // has left full screen and the pressed control is gone.
-  const handFocusFromFullScreen = useRef(false)
-  useEffect(() => {
-    if (fullScreen || !handFocusFromFullScreen.current) return
-    handFocusFromFullScreen.current = false
-    exitButton.current?.focus()
-  }, [fullScreen])
+  const exit = focusExitControl(fullScreen)
 
   // `F` toggles. Installed once; the latest state is read through a ref (as the View shortcuts do).
   const latest = useRef({ focusMode, onFocusModeChange, revealExit })
@@ -214,34 +209,22 @@ function LiveWall({
               ref={exitButton}
               type="button"
               className="focusBar__exit"
-              aria-label="Exit focus mode"
-              aria-keyshortcuts="F"
-              title="Exit focus mode (F)"
+              aria-label={exit.name}
+              aria-keyshortcuts={exit.showsKey ? 'F' : undefined}
+              title={exit.showsKey ? `${exit.name} (F)` : exit.name}
               onClick={() => {
+                if (exit.leavesFullScreen) onExitFullScreen()
                 setFocusModeByButton(false)
               }}
             >
-              <CollapseIcon />
-              Exit focus mode
-              <kbd className="focusBar__key" aria-hidden="true">
-                F
-              </kbd>
+              {exit.leavesFullScreen ? <ExitFullScreenIcon /> : <CollapseIcon />}
+              {exit.text}
+              {exit.showsKey ? (
+                <kbd className="focusBar__key" aria-hidden="true">
+                  F
+                </kbd>
+              ) : null}
             </button>
-            {fullScreen ? (
-              <button
-                type="button"
-                className="focusBar__exit"
-                aria-label="Exit full screen"
-                title="Exit full screen"
-                onClick={() => {
-                  handFocusFromFullScreen.current = true
-                  onExitFullScreen()
-                }}
-              >
-                <ExitFullScreenIcon />
-                Exit full screen
-              </button>
-            ) : null}
           </div>
         ) : null}
       </div>

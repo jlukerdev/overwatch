@@ -1,6 +1,9 @@
 # Packaging config (P0.1). P6.1 named it for OverWatch and added the icons; P6.4 finished it:
 # ad-hoc signed DMGs for arm64 and x64, an unsigned NSIS installer for x64, and the afterPack
 # go2rtc check. All three build on an Apple silicon Mac (`npm run dist:all`, docs/DEVELOPMENT.md).
+# F1.0.3-4 added a .deb for 64-bit Raspberry Pi OS (Pi 5, arm64), built on Linux with
+# `npm run dist:linux` (the release workflow's Linux job). It fetches only the linux-arm64 go2rtc,
+# not every target as `dist`'s predist does, so the Linux host needs no bsdtar for the zips.
 # "View Protect" stays the internal and repo name; OverWatch is what the user sees (SPEC BRAND-1).
 # The userData folder stays "View Protect" (src/main/branding.ts), so changing productName or
 # appId does not move anyone's Views or settings.
@@ -16,7 +19,7 @@ files:
 # its go2rtc.json marker and is built for the target's OS and CPU (P6.4).
 afterPack: ./scripts/after-pack.ts
 # go2rtc sidecar binaries fetched by `npm run fetch:go2rtc` (P0.2) live in
-# resources/bin/<node platform>-<arch> (darwin-arm64, darwin-x64, win32-x64). They are copied per
+# resources/bin/<node platform>-<arch> (darwin-arm64, darwin-x64, win32-x64, linux-arm64). They are copied per
 # target below: the platform part is literal because electron-builder's `${os}` macro
 # gives mac/win and its `${platform}` macro gives the *build host's* process.platform,
 # which is wrong when cross-building. `${arch}` is the target arch.
@@ -64,3 +67,54 @@ toolsets:
   # The default NSIS toolset's macOS makensis is x86_64 only, so building the Windows installer on
   # an Apple silicon Mac needs Rosetta. The 1.2.1 bundle (makensis 3.12) runs natively.
   nsis: '1.2.1'
+linux:
+  target:
+    - target: deb
+      arch: [arm64]
+  artifactName: OverWatch-${version}-${arch}.${ext}
+  # The menu icon. The .icns holds every size from 16 to 1024 px, each rendered from icon.svg, which
+  # electron-builder installs under /usr/share/icons/hicolor/<size>/apps. icon.png alone would give
+  # only a 1024 px size, which the hicolor theme does not list, so the menu would show no icon.
+  icon: resources/icons/icon.icns
+  # Lowercase, so the installed binary (/opt/OverWatch/overwatch) and the desktop entry
+  # (overwatch.desktop) follow Linux naming. The window and menus still say OverWatch.
+  executableName: overwatch
+  # The desktop entry's file name and StartupWMClass come from package.json desktopName, which is
+  # also the app_id / WM_CLASS Electron gives the window, so the taskbar matches it to the entry.
+  syncDesktopName: true
+  # The menu's Sound & Video section (freedesktop main category AudioVideo).
+  category: AudioVideo;Video;
+  synopsis: Live camera grid Views for UniFi Protect or RTSP cameras
+  description: >-
+    OverWatch shows live camera grid Views from UniFi Protect or plain RTSP cameras, with UniFi
+    Access door controls.
+  extraResources:
+    - from: resources/bin/linux-${arch}
+      to: bin
+      filter:
+        - '**/*'
+    # The window and About panel icon, read at runtime from <resources>/icons/icon.png
+    # (appIconPath in src/main/branding.ts), as on Windows.
+    - from: resources/icons/icon.png
+      to: icons/icon.png
+deb:
+  # The Debian package name (`apt remove overwatch`). Fixed: changing it later would install a
+  # second package beside the old one instead of upgrading it.
+  packageName: overwatch
+  # A deb needs a maintainer; without one electron-builder wants an author email in package.json.
+  maintainer: OverWatch
+  # The Debian section shown by package managers.
+  packageCategory: video
+  # electron-builder's default deb dependencies, listed in full, plus ALSA, which Electron
+  # links against but the defaults leave out (libasound2t64 is its name from Debian 13).
+  depends:
+    - libasound2 | libasound2t64
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0

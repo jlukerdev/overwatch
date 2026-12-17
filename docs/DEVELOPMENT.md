@@ -30,6 +30,7 @@ view-protect/
 | `npm run lint` · `npm run format:check` · `npm test` | Checks that must pass before a PR |
 | `npm run dist` | Fetch every go2rtc target, build, and package the installers for this OS (see [Installers](#installers)) |
 | `npm run dist:mac` · `npm run dist:win` · `npm run dist:all` | The same for macOS only (arm64 + x64 DMGs), Windows only (x64 NSIS), or all three |
+| `npm run dist:linux` | The Raspberry Pi OS `.deb` (arm64). Fetches only the linux-arm64 go2rtc, then builds |
 | `npm run perf` | Perf harness (results in `docs/perf-results.md`) |
 | `npm run gen:icons` | Regenerate the app icons from `resources/icons/icon.svg` |
 | `npm run gen:protect-types` | Regenerate the Protect API types |
@@ -50,10 +51,10 @@ Copy only `config.json`, not `secrets.bin`, and enter the API key (and Access to
 
 ## go2rtc
 
-`npm run fetch:go2rtc` downloads the pinned go2rtc release for this machine into `resources/bin/<platform>-<arch>/`. It needs the system `tar` (built into macOS and Windows 10+), and it verifies the zip's SHA-256 against `scripts/go2rtc.manifest.json`. It skips a target that is already installed and unchanged.
+`npm run fetch:go2rtc` downloads the pinned go2rtc release for this machine into `resources/bin/<platform>-<arch>/`. The macOS and Windows releases are zips, extracted with the system `tar` (bsdtar: built into macOS and Windows 10+; on Linux install `libarchive-tools`); the Linux release is a bare binary, used as downloaded. Either way the download's SHA-256 is checked against `scripts/go2rtc.manifest.json` before anything is installed. It skips a target that is already installed and unchanged.
 
 Options (after `--`):
-- `--all`: every target (darwin-arm64, darwin-x64, win32-x64, win32-arm64), in parallel
+- `--all`: every target (darwin-arm64, darwin-x64, win32-x64, win32-arm64, linux-arm64), in parallel
 - `--target <platform>-<arch>`: one target; repeatable
 - `--force`: download again
 
@@ -70,8 +71,9 @@ On Windows, if the binary is in use, quit OverWatch (and any go2rtc) first.
 | `OverWatch-<version>-arm64.dmg` | macOS, Apple silicon |
 | `OverWatch-<version>-x64.dmg` | macOS, Intel |
 | `OverWatch-<version>-x64.exe` | Windows x64 (NSIS; asks per-user or all users, folder can be changed) |
+| `OverWatch-<version>-arm64.deb` | Raspberry Pi OS 64-bit, Raspberry Pi 5 (`npm run dist:linux`) |
 
-- **Where to build.** A Mac builds all three (`npm run dist:all`): the DMGs need macOS, and the NSIS installer builds natively on Apple silicon through the `toolsets.nsis: '1.2.1'` bundle, so neither Wine nor Rosetta is needed. A Windows PC builds only the `.exe` (`npm run dist:win`).
+- **Where to build.** A Mac builds all three (`npm run dist:all`): the DMGs need macOS, and the NSIS installer builds natively on Apple silicon through the `toolsets.nsis: '1.2.1'` bundle, so neither Wine nor Rosetta is needed. A Windows PC builds only the `.exe` (`npm run dist:win`). The `.deb` builds with `npm run dist:linux` on a Mac or on Linux (x64 or arm64): it is a cross-build with no native modules. To try it without a Pi, install it in a `debian:bookworm` arm64 container (`docker run --platform linux/arm64`).
 - **go2rtc.** `predist` fetches every go2rtc target, and each package copies only its own `resources/bin/<platform>-<arch>/`. After packing and before signing, `scripts/after-pack.ts` (`afterPack` in `electron-builder.yml`) fails the build if the packaged go2rtc is missing, differs from the pinned version or hash, or is built for the wrong OS or CPU. macOS ad-hoc signing then re-signs the binary, so in a signed app it no longer hashes to its `go2rtc.json`; that is expected. Run builds through `npm run dist*`: the hook path is resolved against the current directory.
 - **Signing.** None yet. The macOS apps are ad-hoc signed (`identity: '-'`, hardened runtime off) so Apple silicon will run them and Gatekeeper offers *Open Anyway*; without any signature macOS reports the app as damaged. The Windows files are unsigned. The first-launch steps for users are in the README.
 - **Check a build.** `codesign --verify --deep --strict dist/mac-arm64/OverWatch.app` should print nothing. To launch a packaged build from a terminal started by VS Code or Claude Code, unset `ELECTRON_RUN_AS_NODE` first (`env -u ELECTRON_RUN_AS_NODE dist/mac-arm64/OverWatch.app/Contents/MacOS/OverWatch --user-data-dir=<empty dir>`), or it starts as plain Node and says "bad option".
@@ -82,7 +84,7 @@ On Windows, if the binary is in use, quit OverWatch (and any go2rtc) first.
 GitHub Actions in `.github/workflows/`:
 
 - **`ci.yml`** runs on every pull request and every push to `main`: `npm ci`, lint, `format:check`, `build` (with the typecheck) and `npm test`, on Ubuntu. The e2e smoke test is not run.
-- **`release.yml`** builds all three installers on one `macos-latest` runner with `npm run dist:all` and publishes a GitHub Release with them and a `SHA256SUMS.txt`.
+- **`release.yml`** builds the DMGs and the `.exe` on one `macos-latest` runner with `npm run dist:all`, and the Raspberry Pi `.deb` on an `ubuntu-latest` runner with `npm run dist:linux`, then publishes a GitHub Release with all four and a `SHA256SUMS.txt`.
   - **Every push to `main`** (and a manual run on `main`) makes a prerelease `v<package.json version>-main.<run number>`, e.g. `v1.0.2-main.14`. Once `v<package.json version>` has been released, main builds take the next patch instead (`v1.0.3-main.15`), so they sort after the stable release. The workflow sets `package.json` to that version on the runner before building, so the installer file names and every in-app version (Settings foot, About) carry it. Prereleases never become the repo's *Latest* release.
   - **A stable release** comes from a pushed tag that equals `v<package.json version>`. After the version's last PR is merged (it sets `package.json`): `git tag v1.0.3 && git push origin v1.0.3`. A tag that does not match `package.json` fails the build.
   - Builds are unsigned, so only the built-in `GITHUB_TOKEN` is used; the release job alone gets `contents: write`.

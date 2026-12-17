@@ -4,7 +4,7 @@
 
 | Layer | Choice | Why |
 |---|---|---|
-| App shell | **Electron** | Ships its own Chromium, so video decode behaves the same on Windows and macOS: hardware H.264/H.265 through MSE |
+| App shell | **Electron** | Ships its own Chromium, so video decode behaves the same on Windows and macOS: hardware H.264/H.265 through MSE. The Raspberry Pi 5 has no H.264 hardware decoder, so there it decodes on the CPU (SPEC R13) |
 | Language | **TypeScript** everywhere (strict) | One language across main, preload and renderer |
 | Build | **electron-vite** | Fast dev loop and HMR, with separate main/preload/renderer builds |
 | UI | **React** + **Zustand** (state), plain CSS: shared tokens and primitives in `styles.css` and `ui/`, feature CSS next to its feature | Grid layout is plain CSS Grid |
@@ -12,8 +12,8 @@
 | Player | go2rtc's `video-rtc` MSE player (vendored, unmodified) wrapped in a React component | Low latency, plain `<video>` element, so mute and volume are trivial |
 | Validation | **zod** | Config schema plus IPC payload validation |
 | API types | **openapi-typescript** from the vendored official contract (`docs/reference/`) | Types match the console's API version exactly |
-| Secrets | Electron **safeStorage** | Keychain / DPAPI with no native module |
-| Packaging | **electron-builder** → DMG (macOS arm64 and x64, ad-hoc signed), NSIS (Windows x64, unsigned) | |
+| Secrets | Electron **safeStorage** | Keychain / DPAPI with no native module; on Linux always Chromium's built-in key, with a warning (SPEC CON-2) |
+| Packaging | **electron-builder** → DMG (macOS arm64 and x64, ad-hoc signed), NSIS (Windows x64, unsigned), deb (Raspberry Pi OS arm64, unsigned) | |
 | Tests | **Vitest** (unit and renderer tests) | |
 
 **Fallback if MSE video ever fails a platform** (e.g. H.265 on a Windows GPU, SPEC R1): have go2rtc transcode through FFmpeg, or move the player to libmpv (Flutter + media_kit was the runner-up stack for that reason). Tauri was rejected because it uses the OS webview, which gives two different video engines to debug.

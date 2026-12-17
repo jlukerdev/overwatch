@@ -60,6 +60,7 @@ function appState(overrides: Partial<AppState> = {}): AppState {
       rtsp: { streams: [], views: [], lastViewId: null },
     },
     keystoreAvailable: true,
+    keystorePlainText: false,
     secretsStored: { protectApiKey: true, accessToken: false, rtspUrls: {} },
     connection: {
       protect: endpointStatus('protect', 'idle'),

@@ -28,6 +28,13 @@
       "asset": "go2rtc_win_arm64.zip",
       "sha256": "fc5f7397d740899fb1d5f865821eb8c88b3e3951175ce60dde2dce4d1b858c7c",
       "binary": "go2rtc.exe"
+    },
+    {
+      "platform": "linux",
+      "arch": "arm64",
+      "asset": "go2rtc_linux_arm64",
+      "sha256": "af416f22b21a24ab83b8d78642190b4932ae695b4e386853f11d1b0319781763",
+      "binary": "go2rtc_linux_arm64"
     }
   ]
 }

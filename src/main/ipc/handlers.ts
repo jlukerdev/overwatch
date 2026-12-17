@@ -99,6 +99,8 @@ export interface IpcHandlerServices {
     SecretsStore,
     'isEncryptionAvailable' | 'set' | 'clear' | 'setRtspUrls' | 'clearRtspStream'
   >
+  /** Linux only: secrets are kept with Electron's built-in key, no keyring (F1.0.3-4, CON-2). */
+  readonly keystorePlainText: boolean
   /**
    * The decrypted credentials the clients read synchronously. `setSecret`/`clearSecret` update this
    * **in place** together with the keystore, so an edited key is used by the next request without
@@ -286,6 +288,7 @@ function appState(
     version,
     settings: settingsView(settingsForRenderer(SettingsSchema.parse(services.current))),
     keystoreAvailable: services.secrets.isEncryptionAvailable(),
+    keystorePlainText: services.keystorePlainText,
     // CON-2, NFR-9: whether a credential is stored, never a character of it.
     secretsStored: {
       protectApiKey: (services.credentials.protectApiKey ?? '') !== '',

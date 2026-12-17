@@ -47,6 +47,11 @@ import {
   type SecretsStore,
 } from './secrets/secrets'
 import {
+  applyPasswordStoreSwitch,
+  describePasswordStoreSwitch,
+  prepareLinuxKeystore,
+} from './secrets/linuxKeystore'
+import {
   createGo2rtcManager,
   go2rtcBinaryPath,
   type Go2rtcManager,
@@ -99,6 +104,12 @@ const userDataDir = userDataOverride({
   isPackaged: app.isPackaged,
 })
 if (userDataDir !== null) app.setPath('userData', userDataDir)
+// CON-2 on Linux (F1.0.3-4): OverWatch never uses the system keyring there (user decision: an
+// autologin Pi leaves gnome-keyring locked, and its unlock prompt would block an unattended camera
+// wall), so ask Chromium for its built-in key before `ready`, unless the user passed
+// `--password-store` themselves. A no-op on macOS and Windows (secrets/linuxKeystore.ts). Logged
+// once the app log is open, below.
+const passwordStoreChoice = applyPasswordStoreSwitch(process.platform, app.commandLine)
 
 /**
  * The main-process services (`Services`, below), created once at startup by `startServices`.
@@ -139,6 +150,8 @@ if (appLog !== null) {
   )
   // Which data folder this run uses (P7.1): dev and the installed app no longer share one.
   console.info(`[app] data folder: ${app.getPath('userData')}`)
+  const passwordStoreLine = describePasswordStoreSwitch(passwordStoreChoice)
+  if (passwordStoreLine !== null) console.info(passwordStoreLine)
 }
 // Monitor only: Electron's own handling of an uncaught exception is unchanged.
 process.on('uncaughtExceptionMonitor', (err, origin) => {
@@ -178,6 +191,11 @@ let mainWindow: BrowserWindow | null = null
 export interface Services {
   readonly config: ConfigStore
   readonly secrets: SecretsStore
+  /**
+   * True only on Linux when no keyring was found and the secrets are kept with Electron's built-in
+   * key instead (user decision, F1.0.3-4; secrets/linuxKeystore.ts). Settings warns about it.
+   */
+  readonly keystorePlainText: boolean
   /** The config as loaded (or defaults). The connection manager replaces it on a console change. */
   current: Config
   /**
@@ -367,6 +385,22 @@ function streamRuntimePayload(runtime: Go2rtcRuntime | null): StreamRuntime {
 async function startServices(): Promise<void> {
   const dir = app.getPath('userData')
   const config = createConfigStore({ dir })
+  // Linux only, before the store is first used: with `basic_text` (always, unless the user chose
+  // another store), store the secrets with Electron's built-in key and say so in Settings (user
+  // decision, F1.0.3-4). A no-op that touches no Linux API on macOS and Windows, where CON-2's
+  // no-plaintext rule is unchanged.
+  const linuxKeystore = prepareLinuxKeystore({
+    platform: process.platform,
+    safeStorage,
+    log: {
+      info: (line) => {
+        console.info(line)
+      },
+      warn: (line) => {
+        console.warn(line)
+      },
+    },
+  })
   const secrets = createSecretsStore({ dir, crypto: safeStorageCrypto(safeStorage) })
 
   const loaded = await config.load()
@@ -455,6 +489,7 @@ async function startServices(): Promise<void> {
   services = {
     config,
     secrets,
+    keystorePlainText: linuxKeystore.plainText,
     get current() {
       return current
     },
@@ -476,7 +511,9 @@ async function startServices(): Promise<void> {
   }
 
   if (!secrets.isEncryptionAvailable()) {
-    // CON-2 allows no plaintext fallback, so this is a real limitation, not a warning to swallow.
+    // CON-2 allows no plaintext fallback (the Linux `basic_text` exception has already made the
+    // keystore available above, when it applies), so this is a real limitation, not a warning to
+    // swallow.
     console.error(
       '[secrets] The OS keystore is unavailable, so the API key cannot be stored. ' +
         'Connecting will need the key re-entered every launch.',

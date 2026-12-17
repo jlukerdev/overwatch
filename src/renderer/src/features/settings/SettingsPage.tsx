@@ -24,7 +24,8 @@
 //
 // Layout (P5.8): one left-aligned column of readable width, the controls straight on the screen
 // with no card (user feedback 2026-11-19), scrolling with the app body like the other screens — the
-// **Mode** cards first (MODE-2, ./ModePicker), the keystore warning (only without a keystore), then
+// **Mode** cards first (MODE-2, ./ModePicker), the keystore warning (only without a keystore, or on
+// Linux when the keys are kept without a keyring, F1.0.3-4), then
 // **Console** (address and credentials, then Certificate, then Connection), and the app version
 // quietly at the foot. There is no section sidebar (the P5.3 cleanup's sidebar went in P5.8), and
 // the screen is opened from the gear button at the header's end rather than a nav tab (App.tsx).
@@ -38,7 +39,7 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
 import type { AccessProbe, IpcError, IpcSecretKey, ProtectProbe, Settings } from '@shared/ipc'
 import { useAppStore } from '../../state/appStore'
-import { CameraIcon, CheckIcon, PlugIcon, PulseIcon, TrashIcon } from '../../ui/icons'
+import { AlertIcon, CameraIcon, CheckIcon, PlugIcon, PulseIcon, TrashIcon } from '../../ui/icons'
 import { CertificateCard } from './CertificateCard'
 import { ModePicker } from './ModePicker'
 import { StatusLine, type StatusKind } from '../../ui/StatusLine'
@@ -49,6 +50,7 @@ import {
   describeEndpointStatus,
   hasUnsavedConsoleInput,
   isConsoleDirty,
+  keystorePlainTextNotice,
   type ConsoleDraft,
   type ConsoleFieldErrors,
 } from './settingsForm'
@@ -62,6 +64,7 @@ export interface SettingsPageProps {
 export function SettingsPage({ onOpenStreams }: SettingsPageProps): JSX.Element {
   const settings = useAppStore((s) => s.settings)
   const keystoreAvailable = useAppStore((s) => s.keystoreAvailable)
+  const keystorePlainText = useAppStore((s) => s.keystorePlainText)
   // MODE-2: whether the Console form holds input a switch to RTSP would discard (ConsoleCard reports
   // it), so the mode cards can ask about that first.
   const [consoleUnsaved, setConsoleUnsaved] = useState(false)
@@ -83,6 +86,9 @@ export function SettingsPage({ onOpenStreams }: SettingsPageProps): JSX.Element 
         unsavedConsole={settings.mode === 'protect' && consoleUnsaved}
       />
       {keystoreAvailable ? null : <KeystoreWarning mode={settings.mode} />}
+      {keystoreAvailable && keystorePlainText ? (
+        <KeystorePlainTextWarning mode={settings.mode} />
+      ) : null}
       {settings.mode === 'rtsp' ? (
         <StreamsPointer onOpenStreams={onOpenStreams} />
       ) : (
@@ -150,6 +156,20 @@ function KeystoreWarning({ mode }: { mode: Settings['mode'] }): JSX.Element {
         )}
       </p>
     </section>
+  )
+}
+
+/**
+ * Linux only (CON-2, F1.0.3-4): no system keyring was found, so the secrets are saved with
+ * Electron's built-in key. They are kept (user decision), but the user should know how little that
+ * protects them and how to get a keyring. In the keystore warning's slot, and in RTSP mode too.
+ */
+function KeystorePlainTextWarning({ mode }: { mode: Settings['mode'] }): JSX.Element {
+  return (
+    <div className="banner banner--warn" role="status">
+      <AlertIcon />
+      <span className="banner__text">{keystorePlainTextNotice(mode)}</span>
+    </div>
   )
 }
 

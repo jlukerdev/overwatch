@@ -76,6 +76,7 @@ function appState(views: View[], lastViewId: string | null): AppState {
       rtsp: { streams: [], views: [], lastViewId: null },
     },
     keystoreAvailable: true,
+    keystorePlainText: false,
     secretsStored: { protectApiKey: true, accessToken: false, rtspUrls: {} },
     connection: null as unknown as AppState['connection'],
     cameras: [],

@@ -57,6 +57,8 @@ export interface AppStoreState {
   /** `null` until the first load; every screen waits for `phase === 'ready'`. */
   settings: Settings | null
   keystoreAvailable: boolean
+  /** Linux only: secrets are kept with Electron's built-in key, no keyring (CON-2, F1.0.3-4). */
+  keystorePlainText: boolean
   secretsStored: SecretsStored
   connection: ConnectionStatus | null
   cameras: Camera[]
@@ -212,6 +214,7 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
     version: '',
     settings: null,
     keystoreAvailable: false,
+    keystorePlainText: false,
     secretsStored: NO_SECRETS,
     connection: null,
     cameras: [],
@@ -234,6 +237,7 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
           version: snapshot.version,
           settings: snapshot.settings,
           keystoreAvailable: snapshot.keystoreAvailable,
+          keystorePlainText: snapshot.keystorePlainText,
           secretsStored: snapshot.secretsStored,
         })
         return
@@ -369,12 +373,19 @@ function fromAppState(
   state: AppState,
 ): Pick<
   AppStoreState,
-  'version' | 'settings' | 'keystoreAvailable' | 'secretsStored' | 'connection' | 'cameras'
+  | 'version'
+  | 'settings'
+  | 'keystoreAvailable'
+  | 'keystorePlainText'
+  | 'secretsStored'
+  | 'connection'
+  | 'cameras'
 > {
   return {
     version: state.version,
     settings: state.settings,
     keystoreAvailable: state.keystoreAvailable,
+    keystorePlainText: state.keystorePlainText,
     secretsStored: state.secretsStored,
     connection: state.connection,
     cameras: state.cameras,

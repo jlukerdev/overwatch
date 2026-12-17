@@ -78,6 +78,7 @@ function sampleState(): AppState {
       },
     },
     keystoreAvailable: true,
+    keystorePlainText: false,
     secretsStored: {
       protectApiKey: true,
       accessToken: true,
@@ -902,5 +903,17 @@ describe('AppState (CON-2, NFR-9)', () => {
 
   it('does not carry the schemaVersion storage envelope', () => {
     expect(keyPaths(sampleState())).not.toContain('settings.schemaVersion')
+  })
+
+  it('requires keystorePlainText as a boolean (CON-2, F1.0.3-4)', () => {
+    const missing: Partial<AppState> = sampleState()
+    delete missing.keystorePlainText
+    expect(AppStateSchema.safeParse(missing).success).toBe(false)
+    expect(AppStateSchema.safeParse({ ...sampleState(), keystorePlainText: 'yes' }).success).toBe(
+      false,
+    )
+    expect(
+      AppStateSchema.parse({ ...sampleState(), keystorePlainText: true }).keystorePlainText,
+    ).toBe(true)
   })
 })

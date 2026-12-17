@@ -349,6 +349,27 @@ export function CollapseIcon(props: IconProps): JSX.Element {
   )
 }
 
+/**
+ * Two arrows out to opposite corners: make the window full screen (WIN-2). Arrows, not the four
+ * corner brackets of `ExpandIcon`, which already mean focus mode.
+ */
+export function FullScreenIcon(props: IconProps): JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" />
+    </Svg>
+  )
+}
+
+/** Two arrows in from opposite corners: leave full screen (WIN-2). */
+export function ExitFullScreenIcon(props: IconProps): JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M9.5 3v3.5H13M13.5 2.5L9.5 6.5M6.5 13V9.5H3M2.5 13.5l4-4" />
+    </Svg>
+  )
+}
+
 /** A camera with a slash: offline, or no camera here. */
 export function CameraOffIcon(props: IconProps): JSX.Element {
   return (

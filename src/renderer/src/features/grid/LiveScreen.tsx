@@ -42,6 +42,20 @@
 // connection indicator is hidden and CON-5 wants it on screen at all times. `Esc` is untouched:
 // it leaves fill (FILL-1) and never focus mode. A press of either button moves the keyboard focus
 // to its counterpart, since the pressed one has just left the screen.
+//
+// **Full screen in focus mode** (WIN-2; `focusExitControl` in ../viewSwitcher/focusMode.ts). The
+// header's full-screen button is hidden with the header, so while the window is full screen the
+// one exit control leaves both: it reads "Exit full screen" (named "Exit full screen and focus
+// mode"), has no `F` hint, and a press asks main to leave full screen (the header button's path,
+// toast on refusal included) and ends focus mode, handing the keyboard focus back to the
+// switcher's focus-mode button as any exit does. Its key is `Esc` (keycap and
+// `aria-keyshortcuts`): an `Esc` nothing else used does the same as a press (`isFocusExitKey`).
+// "Nothing else used" is read after the event has been through every listener — a `setTimeout`
+// from the keydown — because listeners on `window` run in the order they were added, and fill's
+// `Esc` listener is added when a cell fills, after this one: so one `Esc` on a filled cell only
+// leaves fill (its listener `preventDefault`s), and the next leaves both. Whether a modal dialog
+// is open is read at the keydown itself, before its `Esc` has closed it. `F` still leaves only
+// focus mode, and the window stays full screen.
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import type { ConnectionStatus } from '@shared/ipc'
 import type { View } from '@shared/models'
@@ -59,6 +73,7 @@ import {
   CameraIcon,
   CameraOffIcon,
   CollapseIcon,
+  ExitFullScreenIcon,
   GearIcon,
   GridIcon,
   PlusIcon,
@@ -69,7 +84,7 @@ import { ConnectionAlerts } from '../status/ConnectionBadge'
 import { SetupChecklist } from '../../ui/SetupChecklist'
 import { StatusLine } from '../../ui/StatusLine'
 import { ViewEditor } from '../viewEditor/ViewEditor'
-import { isFocusModeKey } from '../viewSwitcher/focusMode'
+import { focusExitControl, isFocusExitKey, isFocusModeKey } from '../viewSwitcher/focusMode'
 import { ViewSwitcher } from '../viewSwitcher/ViewSwitcher'
 import { keyEventTarget } from '../viewSwitcher/viewShortcut'
 import { GridView } from './GridView'
@@ -83,6 +98,10 @@ export interface LiveScreenProps {
   /** Focus mode is on: the header is hidden (App) and so is the switcher. Owned by App. */
   readonly focusMode: boolean
   readonly onFocusModeChange: (on: boolean) => void
+  /** WIN-2: the window is full screen (main's state, via App). */
+  readonly fullScreen: boolean
+  /** WIN-2: asks main to leave full screen. */
+  readonly onExitFullScreen: () => void
   readonly onOpenSettings: () => void
   /**
    * The Cameras screen is where the console is connected and its list is refreshed; in RTSP mode
@@ -118,6 +137,8 @@ interface LiveWallProps extends Omit<LiveScreenProps, 'editingViewId' | 'onEditi
 function LiveWall({
   focusMode,
   onFocusModeChange,
+  fullScreen,
+  onExitFullScreen,
   onEditView,
   onOpenSettings,
   onOpenCameras,
@@ -138,15 +159,43 @@ function LiveWall({
     handFocus.current = false
     ;(focusMode ? exitButton : enterButton).current?.focus()
   }, [focusMode])
+  const exit = focusExitControl(fullScreen)
 
-  // `F` toggles. Installed once; the latest state is read through a ref (as the View shortcuts do).
-  const latest = useRef({ focusMode, onFocusModeChange, revealExit })
+  const setFocusModeByButton = (on: boolean): void => {
+    handFocus.current = true
+    if (on) revealExit()
+    onFocusModeChange(on)
+  }
+  /** The exit control's press, and its `Esc`. */
+  const exitFocus = (): void => {
+    if (exit.leavesFullScreen) onExitFullScreen()
+    setFocusModeByButton(false)
+  }
+
+  // `F` toggles; `Esc` leaves both modes. Installed once; the latest state is read through a ref
+  // (as the View shortcuts do).
+  const latest = useRef({ focusMode, fullScreen, onFocusModeChange, revealExit, exitFocus })
   useEffect(() => {
-    latest.current = { focusMode, onFocusModeChange, revealExit }
-  }, [focusMode, onFocusModeChange, revealExit])
+    latest.current = { focusMode, fullScreen, onFocusModeChange, revealExit, exitFocus }
+  })
   useEffect(() => {
+    let pending: number | null = null
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (!isFocusModeKey(event, keyEventTarget(event.target))) return
+      const target = keyEventTarget(event.target)
+      if (event.key === 'Escape') {
+        // Decided once every listener has seen it (header); the dialog check cannot wait.
+        const { focusMode: on, fullScreen: full } = latest.current
+        const modalOpen = document.querySelector('dialog[open]') !== null
+        if (pending !== null) window.clearTimeout(pending)
+        pending = window.setTimeout(() => {
+          pending = null
+          if (isFocusExitKey(event, target, { focusMode: on, fullScreen: full, modalOpen })) {
+            latest.current.exitFocus()
+          }
+        }, 0)
+        return
+      }
+      if (!isFocusModeKey(event, target)) return
       event.preventDefault()
       const next = !latest.current.focusMode
       // Entering shows the exit control for one idle delay, so the way back is seen once.
@@ -156,14 +205,9 @@ function LiveWall({
     window.addEventListener('keydown', onKeyDown)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
+      if (pending !== null) window.clearTimeout(pending)
     }
   }, [])
-
-  const setFocusModeByButton = (on: boolean): void => {
-    handFocus.current = true
-    if (on) revealExit()
-    onFocusModeChange(on)
-  }
 
   return (
     <section
@@ -193,17 +237,15 @@ function LiveWall({
               ref={exitButton}
               type="button"
               className="focusBar__exit"
-              aria-label="Exit focus mode"
-              aria-keyshortcuts="F"
-              title="Exit focus mode (F)"
-              onClick={() => {
-                setFocusModeByButton(false)
-              }}
+              aria-label={exit.name}
+              aria-keyshortcuts={exit.keyShortcut}
+              title={`${exit.name} (${exit.keyLabel})`}
+              onClick={exitFocus}
             >
-              <CollapseIcon />
-              Exit focus mode
+              {exit.leavesFullScreen ? <ExitFullScreenIcon /> : <CollapseIcon />}
+              {exit.text}
               <kbd className="focusBar__key" aria-hidden="true">
-                F
+                {exit.keyLabel}
               </kbd>
             </button>
           </div>

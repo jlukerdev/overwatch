@@ -309,12 +309,16 @@ function setup(options: SetupOptions = {}) {
     }),
   }
 
+  /** WIN-2: the main window, as a recorder of `setFullScreen`. */
+  const mainWindow = { setFullScreen: vi.fn<(flag: boolean) => void>() }
+
   let ready = true
   const router = createIpcRouter({
     getServices: () => (ready ? services : null),
     getManager: () => (ready ? manager : null),
     getRegistry: () => (ready ? registry : null),
     getPower: () => (ready ? power : null),
+    getWindow: () => (ready ? mainWindow : null),
     appVersion: () => '0.1.0',
     readLeaf,
     ...(options.settingsView === undefined ? {} : { settingsView: options.settingsView }),
@@ -339,6 +343,7 @@ function setup(options: SetupOptions = {}) {
     manager,
     registry,
     power,
+    mainWindow,
     get console() {
       return current.console
     },
@@ -506,6 +511,12 @@ describe('request validation (CLAUDE.md)', () => {
     },
     { channel: IPC.watchDoorsScreen.channel, payload: {}, why: 'no flag' },
     { channel: IPC.setViewVisible.channel, payload: {}, why: 'no flag' },
+    { channel: IPC.setFullScreen.channel, payload: {}, why: 'no full-screen flag' },
+    {
+      channel: IPC.setFullScreen.channel,
+      payload: { fullScreen: 'true' },
+      why: 'a full-screen flag that is no boolean',
+    },
     {
       channel: IPC.setViewVisible.channel,
       payload: { visible: 'true' },
@@ -703,6 +714,8 @@ function payloadFor(channel: string): unknown {
       return { withSocketSec: 5, withoutSocketSec: 2, unlockedSec: 1, detailsSec: 30 }
     case IPC.setViewVisible.channel:
       return { visible: true }
+    case IPC.setFullScreen.channel:
+      return { fullScreen: true }
     case IPC.saveRtspStream.channel:
       return { name: 'Garden', urls: { high: 'rtsp://cam.invalid/1' } }
     case IPC.deleteRtspStream.channel:
@@ -2294,6 +2307,35 @@ describe('setViewVisible (P6.2, NFR-8)', () => {
       appVersion: () => '0.1.0',
     })
     const result = await handlerFor(router, IPC.setViewVisible.channel)({ visible: true })
+    expect(failure(result)).toMatchObject({ kind: 'not-ready', retryable: true })
+  })
+})
+
+describe('setFullScreen (WIN-2)', () => {
+  it('sets the main window full screen, or not, and answers at once', async () => {
+    expect(await h.call(IPC.setFullScreen, { fullScreen: true })).toEqual({ ok: true, value: null })
+    expect(await h.call(IPC.setFullScreen, { fullScreen: false })).toEqual({
+      ok: true,
+      value: null,
+    })
+    expect(h.mainWindow.setFullScreen.mock.calls).toEqual([[true], [false]])
+  })
+
+  it('never reaches the window with an invalid payload', async () => {
+    const result = await h.call(IPC.setFullScreen, { fullScreen: 1 })
+    expect(failure(result).kind).toBe('invalid-request')
+    expect(h.mainWindow.setFullScreen).not.toHaveBeenCalled()
+  })
+
+  it('answers not-ready while there is no window', async () => {
+    const router = createIpcRouter({
+      getServices: () => h.services,
+      getManager: () => h.manager,
+      getRegistry: () => null,
+      getWindow: () => null,
+      appVersion: () => '0.1.0',
+    })
+    const result = await handlerFor(router, IPC.setFullScreen.channel)({ fullScreen: true })
     expect(failure(result)).toMatchObject({ kind: 'not-ready', retryable: true })
   })
 })

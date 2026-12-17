@@ -10,8 +10,8 @@ v1.0.0 and v1.0.1 were built from [DEV_PLAN.md](DEV_PLAN.md), which is now a **f
 |---|---|---|---|
 | 1.0.0 | Released | [DEV_PLAN.md](DEV_PLAN.md) Phases 0–6 (legacy) | First release: Views, live grid, fill and zoom, multi-camera cells, audio, Access doors, OverWatch branding, installers |
 | 1.0.1 | Released | [DEV_PLAN.md](DEV_PLAN.md) Phase 7, P7.1 (legacy) | Window size and position remembered (WIN-1), collapsible Display / Quality groups in the View editor (VIEW-3), separate dev data folder (BRAND-5) |
-| 1.0.2 | In progress | [versions/v1.0.2.md](versions/v1.0.2.md) | RTSP stream mode (run without a UniFi console, Streams screen for RTSP feeds); Settings bars at the top of screens; View editor cell actions in the Cell pane; smooth fill zoom on Windows (ZOOM-3); brochure and user guide cover RTSP mode. Last PR (F1.0.2-11, PR #11) in review |
-| 1.0.3 | Planning | [versions/v1.0.3.md](versions/v1.0.3.md) | Two-way talk; multi-monitor Views, kiosk mode and launch at login; View export / import; Raspberry Pi OS (arm64) package |
+| 1.0.2 | Released | [versions/v1.0.2.md](versions/v1.0.2.md) | RTSP stream mode (run without a UniFi console, Streams screen for RTSP feeds); Settings bars at the top of screens; View editor cell actions in the Cell pane; smooth fill zoom on Windows (ZOOM-3); brochure and user guide cover RTSP mode |
+| 1.0.3 | In progress | [versions/v1.0.3.md](versions/v1.0.3.md) | Raspberry Pi OS (arm64) package; window reopens maximized or full screen and in focus mode, full screen button in the header |
 
 Status values: **Planning** (scope being decided) → **In progress** (scope agreed, features being built) → **Released** (`package.json` at that version, installers built, release check passed).
 
@@ -30,6 +30,19 @@ When a feature changes behaviour, SPEC.md is updated in the same PR so it always
 ## Backlog
 
 Ideas not yet assigned to a version. Move an item into a version file when it is planned.
+
+### v-next
+
+Taken out of v1.0.3 on 2026-12-17, to be planned first for the next version.
+
+| Idea | Notes |
+|---|---|
+| Two-way talk | `POST /v1/cameras/{id}/talkback-session`, for cameras with `hasSpeaker`. Check the API contract in `docs/reference/protect-openapi-v7.3.74.json` first |
+| Multi-monitor Views | A View per monitor, each in its own window |
+| Launch at login | A setting that starts OverWatch when the user logs in (on the Raspberry Pi this is an XDG autostart entry today, set up outside the app) |
+| View export / import | Move Views between installs |
+
+### Other ideas
 
 | Idea | Notes |
 |---|---|

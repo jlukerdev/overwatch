@@ -10,12 +10,22 @@
 //    something else already handled the key. By character (`f` / `F`), like the mute-all `M`: a
 //    mnemonic letter is wherever the layout puts it. `F` covers Caps Lock; Shift+F is refused with
 //    the other modifiers.
-//  - **`Esc` is not a way out.** `Esc` leaves fill (FILL-1) and nothing else; a key that left fill
-//    the first time and focus mode the second would make the chrome reappear by accident.
+//  - **`Esc` is not a way out of focus mode alone.** There `Esc` leaves fill (FILL-1) and nothing
+//    else; a key that left fill the first time and focus mode the second would make the chrome
+//    reappear by accident.
+//  - **…but it is out of focus mode *and* full screen** (WIN-2, `isFocusExitKey`). With both on,
+//    the one exit control leaves both (`focusExitControl`), and so does an `Esc` nothing else used:
+//    Esc is what people press to leave full screen, and with the header hidden there is no other
+//    key. The F key's manners apply (no modifier, no auto-repeat, not typed into a text field,
+//    select or contentEditable), and an `Esc` that anything else handled does only that: one that
+//    is `defaultPrevented` (fill's own `Esc` calls `preventDefault`, so one press on a filled cell
+//    only leaves fill and a second leaves both), or one pressed while a modal dialog is open (it
+//    closes the dialog). Full screen alone: `Esc` does nothing new.
 //  - **Only on the wall.** Focus mode applies while the Live screen is showing and the View editor
 //    is not (`focusModeApplies`). Going to another screen or opening the editor turns it off, so
 //    the chrome is back and stays back.
-//  - **Session only.** Nothing here is stored: a relaunch never opens without its chrome.
+//  - **Remembered per machine** (./focusPrefs). The request is stored, so a window closed in focus
+//    mode opens in it again once Live shows; every drop stores "off". Never in a perf run.
 //  - **CON-5 still holds.** The header carries the connection indicator, so while it is hidden any
 //    endpoint that is not `connected` is shown as an always-visible pill beside the exit control
 //    (`focusModeAlerts`). Access counts only while it is switched on (DOOR-0), as in the header.
@@ -59,4 +69,69 @@ export function focusModeAlerts(
     alerts.push('access')
   }
   return alerts
+}
+
+/** The state `isFocusExitKey` reads: what is on, and whether a modal dialog is open. */
+export interface FocusExitState {
+  /** Focus mode applies (`focusModeApplies`). */
+  readonly focusMode: boolean
+  readonly fullScreen: boolean
+  /** A modal `<dialog>` is open: its `Esc` closes it and nothing more. */
+  readonly modalOpen: boolean
+}
+
+/**
+ * Whether a keydown leaves focus mode and full screen together (header): a plain `Escape`, not
+ * repeated, not typed into a text field, while both are on and no modal dialog is open — read
+ * **after** every other listener has seen it, so `defaultPrevented` says whether anything else
+ * (fill's `Esc`) used it. The caller then does what the exit control does.
+ */
+export function isFocusExitKey(
+  event: FocusModeKey,
+  target: ViewShortcutTarget | null,
+  state: FocusExitState,
+): boolean {
+  if (!state.focusMode || !state.fullScreen || state.modalOpen) return false
+  if (event.defaultPrevented || event.repeat) return false
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false
+  if (event.key !== 'Escape') return false
+  return !isTextEntryTarget(target)
+}
+
+/** Focus mode's one exit control: what it says, its key and what a press leaves (WIN-2). */
+export interface FocusExitControl {
+  /** The visible text. */
+  readonly text: string
+  /** `aria-label`; the `title` is this plus the key in brackets. */
+  readonly name: string
+  /** The key's keycap text: `F` for focus mode alone, `Esc` for both (`isFocusExitKey`). */
+  readonly keyLabel: string
+  /** `aria-keyshortcuts`. */
+  readonly keyShortcut: string
+  /** Whether a press also asks main to leave full screen. */
+  readonly leavesFullScreen: boolean
+}
+
+/**
+ * The exit control for the window's state. Focus mode alone: "Exit focus mode" (F). Focus mode in
+ * a full-screen window: **one** control that leaves both, since the header's full-screen button is
+ * hidden with the header and two exits side by side read as a choice nobody needs. Its key is
+ * `Esc`: `F` there leaves only focus mode and the window stays full screen.
+ */
+export function focusExitControl(fullScreen: boolean): FocusExitControl {
+  return fullScreen
+    ? {
+        text: 'Exit full screen',
+        name: 'Exit full screen and focus mode',
+        keyLabel: 'Esc',
+        keyShortcut: 'Escape',
+        leavesFullScreen: true,
+      }
+    : {
+        text: 'Exit focus mode',
+        name: 'Exit focus mode',
+        keyLabel: 'F',
+        keyShortcut: 'F',
+        leavesFullScreen: false,
+      }
 }

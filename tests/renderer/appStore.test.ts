@@ -19,6 +19,7 @@ import {
   type IpcResult,
   type StreamRuntime,
   type ViewProtectApi,
+  type WindowState,
 } from '@shared/ipc'
 import { applyCameraState, useAppStore } from '../../src/renderer/src/state/appStore'
 
@@ -95,6 +96,7 @@ interface FakeBridge {
   pushCameras: (cameras: Camera[]) => void
   pushCameraState: (change: CameraStateChange) => void
   pushDoorStates: (states: DoorStates) => void
+  pushWindowState: (state: WindowState) => void
   offCalls: () => number
 }
 
@@ -104,6 +106,7 @@ function fakeBridge(overrides: Partial<ViewProtectApi> = {}): FakeBridge {
   const stateListeners = new Set<Listener<CameraStateChange>>()
   const runtimeListeners = new Set<Listener<StreamRuntime>>()
   const doorStateListeners = new Set<Listener<DoorStates>>()
+  const windowStateListeners = new Set<Listener<WindowState>>()
   let offs = 0
 
   const subscribeTo = <T>(set: Set<Listener<T>>, listener: Listener<T>): (() => void) => {
@@ -158,6 +161,9 @@ function fakeBridge(overrides: Partial<ViewProtectApi> = {}): FakeBridge {
     // P6.2 (NFR-7/8): the wall reports itself (features/power/) and the players hear `onRecover`
     // themselves; no store test drives either.
     setViewVisible: unimplemented('setViewVisible'),
+    // WIN-2: the header's full-screen button.
+    setFullScreen: unimplemented('setFullScreen'),
+    onWindowState: (listener) => subscribeTo(windowStateListeners, listener),
     onRecover: () => () => undefined,
     onDoorsScreen: () => () => undefined,
     onConnection: (listener) => subscribeTo(connectionListeners, listener),
@@ -189,6 +195,9 @@ function fakeBridge(overrides: Partial<ViewProtectApi> = {}): FakeBridge {
     },
     pushDoorStates: (states) => {
       for (const listener of doorStateListeners) listener(states)
+    },
+    pushWindowState: (state) => {
+      for (const listener of windowStateListeners) listener(state)
     },
     offCalls: () => offs,
   }
@@ -269,7 +278,7 @@ describe('load', () => {
 })
 
 describe('pushes from main', () => {
-  it('updates the status, replaces the inventory, and unsubscribes all four', () => {
+  it('updates the status, replaces the inventory, and unsubscribes all five', () => {
     const bridge = fakeBridge()
     const unsubscribe = useAppStore.getState().subscribe()
 
@@ -284,7 +293,7 @@ describe('pushes from main', () => {
     expect(useAppStore.getState().cameras.map((c) => c.id)).toEqual(['cam-1', 'cam-2'])
 
     unsubscribe()
-    expect(bridge.offCalls()).toBe(4)
+    expect(bridge.offCalls()).toBe(5)
     // After unsubscribing, a late push must not reach the store.
     bridge.pushCameras([])
     expect(useAppStore.getState().cameras).toHaveLength(2)
@@ -315,6 +324,32 @@ describe('pushes from main', () => {
     // nothing re-renders. The authoritative list arrives separately as a `cameras` push.
     expect(useAppStore.getState().cameras).toBe(before)
     unsubscribe()
+  })
+})
+
+describe('full screen (WIN-2)', () => {
+  it('follows the window-state pushes, and stops after unsubscribing', () => {
+    const bridge = fakeBridge()
+    const unsubscribe = useAppStore.getState().subscribe()
+    expect(useAppStore.getState().fullScreen).toBe(false)
+    bridge.pushWindowState({ fullScreen: true })
+    expect(useAppStore.getState().fullScreen).toBe(true)
+    bridge.pushWindowState({ fullScreen: false })
+    expect(useAppStore.getState().fullScreen).toBe(false)
+    unsubscribe()
+    bridge.pushWindowState({ fullScreen: true })
+    expect(useAppStore.getState().fullScreen).toBe(false)
+  })
+
+  it('asks main and leaves the flag to the push, so it never shows a state the window is not in', async () => {
+    const setFullScreen = vi.fn<ViewProtectApi['setFullScreen']>(() =>
+      Promise.resolve({ ok: true, value: null }),
+    )
+    fakeBridge({ setFullScreen })
+    const result = await useAppStore.getState().setFullScreen(true)
+    expect(result).toEqual({ ok: true, value: null })
+    expect(setFullScreen).toHaveBeenCalledWith({ fullScreen: true })
+    expect(useAppStore.getState().fullScreen).toBe(false)
   })
 })
 

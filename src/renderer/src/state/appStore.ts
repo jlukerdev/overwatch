@@ -75,12 +75,18 @@ export interface AppStoreState {
    * ({@link AppStoreState.watchDoorsScreen}).
    */
   doorsScreen: DoorsScreenState
+  /**
+   * WIN-2: whether the window is full screen, as main last said (`windowState` pushes: on every
+   * change, whoever made it, and once per load). `false` until the first push. Not part of the
+   * `AppState` snapshot, so `load()` leaves it alone.
+   */
+  fullScreen: boolean
 
   /** Load (or reload) everything. Safe to call again; the UI calls it once on mount. */
   load: () => Promise<void>
   /**
    * Subscribes to main's pushes (status, inventory, camera state, door states, the Doors screen's
-   * state). Returns the unsubscribe, so the
+   * state, the window's full-screen state). Returns the unsubscribe, so the
    * caller is an effect in the app shell — not every screen, or a reconnect would fan out.
    */
   subscribe: () => () => void
@@ -160,6 +166,12 @@ export interface AppStoreState {
   saveRtspStream: (input: SaveRtspStreamInput) => Promise<IpcResult<AppState>>
   /** RTSP-1: delete a stream and its URLs. */
   deleteRtspStream: (id: string) => Promise<IpcResult<AppState>>
+  /**
+   * WIN-2: enter or leave full screen. Not folded in: `fullScreen` changes only when main's
+   * `windowState` push says the window did (macOS animates it), so the button never shows a state
+   * the window is not in.
+   */
+  setFullScreen: (fullScreen: boolean) => Promise<IpcResult<null>>
 }
 
 const NO_SECRETS: SecretsStored = { protectApiKey: false, accessToken: false, rtspUrls: {} }
@@ -220,6 +232,7 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
     cameras: [],
     doorStates: NO_DOOR_STATES,
     doorsScreen: NO_DOORS_SCREEN,
+    fullScreen: false,
 
     load: async () => {
       const before = pushes
@@ -276,12 +289,17 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
         doorsScreenPushes += 1
         set({ doorsScreen })
       })
+      // WIN-2: always the whole (one-flag) state, so it replaces ours.
+      const offWindowState = bridge().onWindowState(({ fullScreen }) => {
+        set({ fullScreen })
+      })
       return () => {
         offConnection()
         offCameras()
         offCameraState()
         offDoorStates()
         offDoorsScreen()
+        offWindowState()
       }
     },
 
@@ -365,6 +383,7 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
     setMode: async (mode) => fold(await bridge().setMode({ mode })),
     saveRtspStream: async (input) => fold(await bridge().saveRtspStream(input)),
     deleteRtspStream: async (id) => fold(await bridge().deleteRtspStream({ id })),
+    setFullScreen: async (fullScreen) => bridge().setFullScreen({ fullScreen }),
   }
 })
 

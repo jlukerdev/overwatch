@@ -55,6 +55,14 @@ import {
 /** Global name the preload exposes the API under (`window.viewProtect`). */
 export const BRIDGE_KEY = 'viewProtect'
 
+/**
+ * The query parameter main adds to the renderer's URL during a P2.5 perf run (`?perf=1`), and the
+ * only way the renderer knows it is in one. It exists for VIEW-4's remembered focus mode: the
+ * harness opens Live by clicking the header's "Live" button, so a perf run must never start with
+ * the header hidden (features/viewSwitcher/focusPrefs.ts).
+ */
+export const PERF_RUN_QUERY_PARAM = 'perf'
+
 // -------------------------------------------------------------------------------------------------
 // Result envelope and errors
 
@@ -887,6 +895,20 @@ export const RecoverSchema = z.object({ reason: RecoverReasonSchema })
 export type Recover = z.infer<typeof RecoverSchema>
 
 // -------------------------------------------------------------------------------------------------
+// The window (WIN-2)
+
+/** WIN-2: make the main window full screen, or leave full screen. */
+export const SetFullScreenInputSchema = z.object({ fullScreen: z.boolean() })
+export type SetFullScreenInput = z.infer<typeof SetFullScreenInputSchema>
+
+/**
+ * WIN-2: the main window's state the renderer draws from (`IPC_EVENTS.windowState`): whether it is
+ * full screen. Pushed on every change, whoever made it, and once per completed load.
+ */
+export const WindowStateSchema = z.object({ fullScreen: z.boolean() })
+export type WindowState = z.infer<typeof WindowStateSchema>
+
+// -------------------------------------------------------------------------------------------------
 // The channel table
 //
 // One entry per channel: the request schema main validates and the value schema the preload
@@ -1042,6 +1064,12 @@ export const IPC = {
    * `prevent-display-sleep` blocker while the answer is `true`. Local only, no console call.
    */
   setViewVisible: call('vp:power/viewVisible', SetViewVisibleInputSchema, PowerStateSchema),
+  /**
+   * WIN-2: the header's full-screen button. Main calls `setFullScreen` on the main window and
+   * answers `null` at once: the change is not done yet (macOS animates it), so the truth arrives as
+   * `IPC_EVENTS.windowState` when it is. Local only, no console call.
+   */
+  setFullScreen: call('vp:window/fullScreen', SetFullScreenInputSchema, z.null()),
 } as const
 
 /**
@@ -1103,6 +1131,12 @@ export const IPC_EVENTS = {
    * and retries at once. A hint only: nothing breaks if it is missed.
    */
   recover: { channel: 'vp:event/recover', payload: RecoverSchema },
+  /**
+   * WIN-2: the main window entered or left full screen — by the header's button, View → Toggle
+   * Full Screen or the OS's own control — and once per completed load with the current state, so
+   * a renderer that mounts late or reloads still knows.
+   */
+  windowState: { channel: 'vp:event/windowState', payload: WindowStateSchema },
 } as const
 
 // What Phase 2 deliberately does **not** add to this contract:
@@ -1181,6 +1215,8 @@ export interface ViewProtectApi {
   setAccessPolling(input: SetAccessPollingInput): Promise<IpcResult<AppState>>
   /** NFR-8 (P6.2): whether a View is on screen, for the display-sleep blocker. */
   setViewVisible(input: SetViewVisibleInput): Promise<IpcResult<PowerState>>
+  /** WIN-2: enter or leave full screen; the new state arrives as `onWindowState`. */
+  setFullScreen(input: SetFullScreenInput): Promise<IpcResult<null>>
 
   onConnection(listener: (status: ConnectionStatus) => void): Unsubscribe
   onCameras(listener: (cameras: Camera[]) => void): Unsubscribe
@@ -1194,6 +1230,8 @@ export interface ViewProtectApi {
   onDoorsScreen(listener: (state: DoorsScreenState) => void): Unsubscribe
   /** NFR-7 (P6.2): woke from sleep or the network changed; retry now. */
   onRecover(listener: (event: Recover) => void): Unsubscribe
+  /** WIN-2: the window entered or left full screen, and the state once per load. */
+  onWindowState(listener: (state: WindowState) => void): Unsubscribe
 }
 
 // Imported for the signatures above; re-exported so the renderer can take the whole contract plus

@@ -1,17 +1,24 @@
-// The main window's size and place across launches (P7.1, OverWatch v1.0.1): the window opens where
-// and as large as it was when it last closed.
+// The main window's size, place and state across launches (P7.1, OverWatch v1.0.1; WIN-1, v1.0.3):
+// the window opens where, as large as, and as maximized or full screen as it was when it last
+// closed.
 //
-// **What is kept.** Only the window's *normal* bounds — `getNormalBounds()`, the rect it has when it
-// is neither maximized, full screen nor minimized — so a window closed in any of those states opens
-// next time as a normal window at its normal size and place. It never reopens maximized or full
-// screen (user decision 2026-11-19).
+// **What is kept.** The window's *normal* bounds — `getNormalBounds()`, the rect it has when it is
+// neither maximized, full screen nor minimized — and two flags, `maximized` and `fullScreen`. A
+// window closed maximized reopens maximized over its normal bounds, so un-maximizing it returns to
+// where it was; one closed full screen reopens full screen. Both flags may be set (full screen
+// entered from a maximized window): the window then reopens full screen, and leaving full screen
+// returns it to maximized. **Minimized is never kept**: a window closed while minimized saves the
+// state it had before it was minimized, and always reopens un-minimized (an app that starts
+// minimized looks like one that did not start).
 //
 // **Where.** `<userData>/window-state.json` (`WINDOW_STATE_FILE`), its own small file and not
 // config.json: window geometry is per-machine UI state, not the user's Views or settings, and has no
-// part in config's schemaVersion and migrations. The file is `{ version: 1, x, y, width, height }`,
-// validated with zod on read. No file (first run), a file that is not JSON or one that fails the
-// schema all mean "use the defaults" — never a crash; a bad file is logged (no contents, nothing
-// secret is in it anyway) and simply overwritten by the next save.
+// part in config's schemaVersion and migrations. The file is
+// `{ version: 2, x, y, width, height, maximized, fullScreen }`, validated with zod on read. A
+// version 1 file (`{ version: 1, x, y, width, height }`, written before the flags existed) is still
+// read, as a normal window. No file (first run), a file that is not JSON or one that fails both
+// schemas all mean "use the defaults" — never a crash; a bad file is logged (no contents, nothing
+// secret is in it anyway) and simply overwritten by the next save, which always writes version 2.
 //
 // **Is it still on screen? (`fitBoundsToDisplays`)** Monitors get unplugged and resolutions change,
 // so saved bounds are checked against the displays connected *now*, by their work areas (the screen
@@ -22,7 +29,7 @@
 //     a window saved at y=0 while the macOS menu bar was auto-hidden must still come back once the
 //     work area starts at y=25 (rule 4 then moves it down). If no display counts, the saved bounds
 //     are dropped and the window opens at the default size (`DEFAULT_WINDOW_SIZE`), centred by
-//     Electron.
+//     Electron — still maximized or full screen if the flags say so, on the display it opens on.
 //  2. Of the displays that count, the one the window overlaps most (by area) is chosen.
 //  3. The size is clamped to that work area and to the window's minimum (`MIN_WINDOW_SIZE`); the
 //     minimum wins on a work area smaller than it.
@@ -36,15 +43,38 @@
 // **Restoring (src/main/index.ts).** The window is created at the default size and then given the
 // fitted bounds with `setBounds`, before it is shown: bounds passed to the constructor can be scaled
 // by the primary display's factor on Windows with mixed DPI, while `setBounds` places the window on
-// the display the bounds name.
+// the display the bounds name. The flags are applied when the window is first shown, by the one
+// `showRestored` helper (`createShowRestored`), which runs once whichever path shows the window
+// (`ready-to-show`, or the `did-fail-load` fallback): `maximize()` just before `show()` (so the
+// first frame is already maximized on Windows and Linux), then `setFullScreen(true)` once the
+// window is visible, because macOS native full screen needs a window on screen to animate from.
 //
-// **When it is saved (`trackWindowState`).** A `resize` or `move` (re)starts a `SAVE_DEBOUNCE_MS`
-// timer, so a drag writes once, after it stops, and a crash still keeps the last place. `close`
-// cancels the timer and saves at once, synchronously (the process may exit before a promise
-// settles). A close the renderer cancels (the unsaved-View prompt, "Stay") keeps tracking; `closed`
-// — the window is gone — ends it: the timer is cleared, the listeners removed, and nothing is
-// written after that. A save whose bounds equal the last one written is skipped. Write failures are
-// logged and never thrown at the window.
+// **When it is saved (`trackWindowState`).** A `resize`, `move`, `maximize`, `unmaximize`,
+// `enter-full-screen` or `leave-full-screen` (re)starts a `SAVE_DEBOUNCE_MS` timer, so a drag writes
+// once, after it stops, and a crash still keeps the last place. `close` cancels the timer and saves
+// at once, synchronously (the process may exit before a promise settles). A close the renderer
+// cancels (the unsaved-View prompt, "Stay") keeps tracking; `closed` — the window is gone — ends
+// it: the timer is cleared, the listeners removed, and nothing is written after that. A save whose
+// text equals the last one written is skipped. Write failures are logged and never thrown at the
+// window.
+//
+// The flags are read from the window **when it saves**, never taken from the events alone, so a
+// request the window ignored (a `setFullScreen(true)` dropped during macOS's show animation or by
+// a Linux window manager fires no event) is not written as if it had worked:
+//  - **Minimized:** the flags last seen while it was not minimized are kept (a minimized window
+//    cannot say whether it was maximized: Windows answers no). Before any, the restored state's
+//    flags (or the window's own at tracking start).
+//  - **Otherwise** `fullScreen = isFullScreen()`. Not full screen: `maximized = isMaximized()`,
+//    which also becomes "the last maximized seen outside full screen". Full screen: `maximized` is
+//    that last value, because the window under full screen cannot be asked either, and leaving
+//    full screen returns to it. It starts from the restored state.
+// The events only (re)start the debounce. That is what keeps maximized under full screen on
+// Windows, where going full screen from maximized fires `unmaximize` before `isFullScreen()` turns
+// true: by the time the debounced save reads the window, it reports full screen. `maximize`,
+// `enter-full-screen` and `leave-full-screen` also note what the window confirms at that moment,
+// read the same way, so a maximize followed within the debounce by full screen or a minimize is
+// kept; `unmaximize`, `resize` and `move` note nothing, since they can arrive half-way into full
+// screen.
 //
 // The perf harness (P2.5) neither restores nor saves: its summary records the window size, which
 // must stay the 1280×800 default for runs to compare (wired in src/main/index.ts).
@@ -54,7 +84,7 @@
 import { z } from 'zod'
 import { errorCode } from './fs/atomic'
 
-/** The file under `userData` that holds the window's last normal bounds. */
+/** The file under `userData` that holds the window's last normal bounds and state. */
 export const WINDOW_STATE_FILE = 'window-state.json'
 
 /** The window's size on a first run, or when the saved bounds are unusable. Electron centres it. */
@@ -63,7 +93,7 @@ export const DEFAULT_WINDOW_SIZE = { width: 1280, height: 800 } as const
 /** The window's `minWidth` / `minHeight`. */
 export const MIN_WINDOW_SIZE = { width: 640, height: 400 } as const
 
-/** How long after the last `resize` / `move` the bounds are written. */
+/** How long after the last `resize` / `move` / state change the file is written. */
 export const SAVE_DEBOUNCE_MS = 500
 
 /** How tall the window's overlap with a display's work area must be for it to count (rule 1). */
@@ -91,26 +121,43 @@ export interface DisplayLike {
 const coord = z.number().int().min(-1_000_000).max(1_000_000)
 const size = z.number().int().min(1).max(1_000_000)
 
-const WindowStateSchema = z.object({
-  version: z.literal(1),
-  x: coord,
-  y: coord,
-  width: size,
-  height: size,
+const BoundsShape = { x: coord, y: coord, width: size, height: size }
+
+/** Written before WIN-1: bounds only, so a normal window. Still read; never written. */
+const WindowStateV1Schema = z.object({ version: z.literal(1), ...BoundsShape })
+
+const WindowStateV2Schema = z.object({
+  version: z.literal(2),
+  ...BoundsShape,
+  maximized: z.boolean(),
+  fullScreen: z.boolean(),
 })
 
-/** What `serializeWindowState` writes. */
-export function serializeWindowState(bounds: Rect): string {
-  const { x, y, width, height } = bounds
-  return `${JSON.stringify({ version: 1, x, y, width, height }, null, 2)}\n`
+const WindowStateSchema = z.discriminatedUnion('version', [
+  WindowStateV1Schema,
+  WindowStateV2Schema,
+])
+
+/** What the file holds: the normal bounds and whether the window was maximized / full screen. */
+export interface WindowState {
+  readonly bounds: Rect
+  readonly maximized: boolean
+  readonly fullScreen: boolean
 }
 
-/** The outcome of reading the file: bounds, or why there are none. */
+/** What `serializeWindowState` writes: always version 2. */
+export function serializeWindowState(state: WindowState): string {
+  const { x, y, width, height } = state.bounds
+  const { maximized, fullScreen } = state
+  return `${JSON.stringify({ version: 2, x, y, width, height, maximized, fullScreen }, null, 2)}\n`
+}
+
+/** The outcome of reading the file: the state, or why there is none. */
 export type ParsedWindowState =
-  | { readonly kind: 'ok'; readonly bounds: Rect }
+  | { readonly kind: 'ok'; readonly state: WindowState }
   | { readonly kind: 'invalid'; readonly problem: string }
 
-/** Parses the file's text. Never throws. */
+/** Parses the file's text, version 1 or 2. Never throws. */
 export function parseWindowState(text: string): ParsedWindowState {
   let json: unknown
   try {
@@ -121,18 +168,23 @@ export function parseWindowState(text: string): ParsedWindowState {
   const parsed = WindowStateSchema.safeParse(json)
   if (!parsed.success) return { kind: 'invalid', problem: 'it does not match the expected shape' }
   const { x, y, width, height } = parsed.data
-  return { kind: 'ok', bounds: { x, y, width, height } }
+  const bounds = { x, y, width, height }
+  if (parsed.data.version === 1) {
+    return { kind: 'ok', state: { bounds, maximized: false, fullScreen: false } }
+  }
+  const { maximized, fullScreen } = parsed.data
+  return { kind: 'ok', state: { bounds, maximized, fullScreen } }
 }
 
 /**
- * Reads the saved bounds through `readText` (the file's contents; throws ENOENT when there is no
+ * Reads the saved state through `readText` (the file's contents; throws ENOENT when there is no
  * file). Returns null — the defaults — for no file, an unreadable file or an invalid one, and logs
  * the last two. Never throws.
  */
-export function readSavedWindowBounds(
+export function readSavedWindowState(
   readText: () => string,
   log: (line: string) => void,
-): Rect | null {
+): WindowState | null {
   let text: string
   try {
     text = readText()
@@ -149,7 +201,7 @@ export function readSavedWindowBounds(
     log(`ignoring ${WINDOW_STATE_FILE}: ${parsed.problem}; using the default size`)
     return null
   }
-  return parsed.bounds
+  return parsed.state
 }
 
 function overlap(a: Rect, b: Rect): { width: number; height: number } {
@@ -196,12 +248,27 @@ export function fitBoundsToDisplays(saved: Rect, displays: readonly DisplayLike[
   return { x, y, width, height }
 }
 
+/** The window events that (re)start the save timer. */
+const SAVE_EVENTS = [
+  'resize',
+  'move',
+  'maximize',
+  'unmaximize',
+  'enter-full-screen',
+  'leave-full-screen',
+] as const
+
+type TrackedEvent = (typeof SAVE_EVENTS)[number] | 'close' | 'closed'
+
 /** The slice of Electron's `BrowserWindow` the tracker uses; the real one satisfies it as is. */
 export interface TrackedWindowLike {
   getNormalBounds(): Rect
   isDestroyed(): boolean
-  on(event: 'resize' | 'move' | 'close' | 'closed', listener: () => void): unknown
-  removeListener(event: 'resize' | 'move' | 'close' | 'closed', listener: () => void): unknown
+  isMinimized(): boolean
+  isMaximized(): boolean
+  isFullScreen(): boolean
+  on(event: TrackedEvent, listener: () => void): unknown
+  removeListener(event: TrackedEvent, listener: () => void): unknown
 }
 
 export interface WindowStateTimers {
@@ -215,10 +282,11 @@ export interface TrackWindowStateOptions {
   readonly write: (text: string) => void
   readonly log: (line: string) => void
   /**
-   * The bounds the window was just given from the file, if any: a save of exactly these is
-   * skipped, so the `move` / `resize` that restoring them may fire writes nothing.
+   * The state the window was just given from the file, if any: a save of exactly this is skipped,
+   * so the events that restoring it fires write nothing. Its flags are also where the tracked
+   * flags start; without it they start from what the window says now.
    */
-  readonly restored?: Rect | null
+  readonly restored?: WindowState | null
   readonly timers?: WindowStateTimers
   readonly debounceMs?: number
 }
@@ -237,7 +305,10 @@ const realTimers: WindowStateTimers = {
   },
 }
 
-/** Saves the window's normal bounds as it is moved and resized, and when it closes. */
+/**
+ * Saves the window's normal bounds and its maximized / full-screen flags as it is moved, resized,
+ * maximized or made full screen, and when it closes.
+ */
 export function trackWindowState(options: TrackWindowStateOptions): WindowStateTracker {
   const { window: win, write, log } = options
   const timers = options.timers ?? realTimers
@@ -246,6 +317,23 @@ export function trackWindowState(options: TrackWindowStateOptions): WindowStateT
   let disposed = false
   let lastWritten: string | null =
     options.restored == null ? null : serializeWindowState(options.restored)
+  // "Maximized" as last seen while neither full screen nor minimized, and "full screen" as last
+  // seen while not minimized (header).
+  let lastMaximized = options.restored?.maximized ?? win.isMaximized()
+  let lastFullScreen = options.restored?.fullScreen ?? win.isFullScreen()
+
+  /** Notes what the window says now, unless it is minimized and cannot say. */
+  const observe = (): void => {
+    if (win.isDestroyed() || win.isMinimized()) return
+    lastFullScreen = win.isFullScreen()
+    if (!lastFullScreen) lastMaximized = win.isMaximized()
+  }
+
+  /** The flags to save now, read from the window (header). */
+  const currentFlags = (): { maximized: boolean; fullScreen: boolean } => {
+    observe()
+    return { maximized: lastMaximized, fullScreen: lastFullScreen }
+  }
 
   const clearTimer = (): void => {
     if (timer === null) return
@@ -257,7 +345,7 @@ export function trackWindowState(options: TrackWindowStateOptions): WindowStateT
     if (disposed || win.isDestroyed()) return
     let text: string
     try {
-      text = serializeWindowState(win.getNormalBounds())
+      text = serializeWindowState({ bounds: win.getNormalBounds(), ...currentFlags() })
     } catch (err) {
       log(`could not read the window bounds: ${String(err)}`)
       return
@@ -280,6 +368,22 @@ export function trackWindowState(options: TrackWindowStateOptions): WindowStateT
     }, debounceMs)
   }
 
+  // Every event (re)starts the debounce. `maximize` and the full-screen events also note what the
+  // window confirms then, so a minimize within the debounce keeps them; `unmaximize`, `resize` and
+  // `move` do not, since the window may be half-way into full screen (header).
+  const observeAndSchedule = (): void => {
+    observe()
+    schedule()
+  }
+  const listeners: Readonly<Record<(typeof SAVE_EVENTS)[number], () => void>> = {
+    resize: schedule,
+    move: schedule,
+    maximize: observeAndSchedule,
+    unmaximize: schedule,
+    'enter-full-screen': observeAndSchedule,
+    'leave-full-screen': observeAndSchedule,
+  }
+
   const flush = (): void => {
     clearTimer()
     save()
@@ -289,15 +393,40 @@ export function trackWindowState(options: TrackWindowStateOptions): WindowStateT
     if (disposed) return
     disposed = true
     clearTimer()
-    win.removeListener('resize', schedule)
-    win.removeListener('move', schedule)
+    for (const event of SAVE_EVENTS) win.removeListener(event, listeners[event])
     win.removeListener('close', flush)
     win.removeListener('closed', dispose)
   }
 
-  win.on('resize', schedule)
-  win.on('move', schedule)
+  for (const event of SAVE_EVENTS) win.on(event, listeners[event])
   win.on('close', flush)
   win.on('closed', dispose)
   return { flush, dispose }
+}
+
+/** The slice of Electron's `BrowserWindow` the first show uses. */
+export interface ShownWindowLike {
+  isDestroyed(): boolean
+  maximize(): void
+  show(): void
+  setFullScreen(flag: boolean): void
+}
+
+/**
+ * The window's first show, with the restored flags applied (header, "Restoring"): `maximize()`,
+ * then `show()`, then `setFullScreen(true)`. Runs once, so `ready-to-show` and the `did-fail-load`
+ * fallback can both call it; later calls do nothing.
+ */
+export function createShowRestored(
+  win: ShownWindowLike,
+  flags: { readonly maximized: boolean; readonly fullScreen: boolean } | null,
+): () => void {
+  let done = false
+  return () => {
+    if (done || win.isDestroyed()) return
+    done = true
+    if (flags?.maximized === true) win.maximize()
+    win.show()
+    if (flags?.fullScreen === true) win.setFullScreen(true)
+  }
 }

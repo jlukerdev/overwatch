@@ -717,6 +717,21 @@ describe('event payloads', () => {
     expect(payload).toBe(IPC.watchDoors.value)
   })
 
+  it('carries only the full-screen flag for the window state, and refuses anything else (WIN-2)', () => {
+    const { channel, payload } = IPC_EVENTS.windowState
+    expect(channel).toBe('vp:event/windowState')
+    expect(IPC_EVENT_CHANNELS).toContain(channel)
+    expect(payload.parse({ fullScreen: true })).toEqual({ fullScreen: true })
+    for (const bad of [{}, { fullScreen: 'yes' }, null, []]) {
+      expect(payload.safeParse(bad).success, JSON.stringify(bad)).toBe(false)
+    }
+    // The button asks with a flag and is answered with nothing: the event is the truth.
+    expect(IPC.setFullScreen.channel).toBe('vp:window/fullScreen')
+    expect(IPC.setFullScreen.request.safeParse({ fullScreen: false }).success).toBe(true)
+    expect(IPC.setFullScreen.request.safeParse({}).success).toBe(false)
+    expect(IPC.setFullScreen.value.safeParse(null).success).toBe(true)
+  })
+
   it('parses the whole Doors screen state, the same shape the call answers (P5.6)', () => {
     const { channel, payload } = IPC_EVENTS.doorsScreen
     expect(channel).toBe('vp:event/doorsScreen')

@@ -136,6 +136,11 @@ export interface IpcRouterDeps {
    */
   readonly getPower?: () => Pick<Power, 'setViewVisible'> | null
   /**
+   * The main window (WIN-2), as the slice `setFullScreen` uses; `null` while there is none.
+   * Optional like `getPower`: absent or `null`, `setFullScreen` answers `not-ready`.
+   */
+  readonly getWindow?: () => { setFullScreen(flag: boolean): void } | null
+  /**
    * `app.getVersion()`, injected rather than imported: reading it from Electron here would make
    * this module — and so every handler test — need an Electron runtime.
    */
@@ -849,6 +854,16 @@ export function createIpcRouter(deps: IpcRouterDeps): ReadonlyMap<string, IpcHan
     const power = deps.getPower?.() ?? null
     if (power === null) return Promise.resolve(ipcFail('not-ready', NOT_READY, { retryable: true }))
     return Promise.resolve(ipcOk(power.setViewVisible(input.visible)))
+  })
+
+  // WIN-2. Local only, like `setViewVisible`: no console call and no config write (the window
+  // tracker saves the state, src/main/windowState.ts). Answers before the change is done — macOS
+  // animates it — and the state follows as `IPC_EVENTS.windowState`.
+  on(IPC.setFullScreen, (input) => {
+    const win = deps.getWindow?.() ?? null
+    if (win === null) return Promise.resolve(ipcFail('not-ready', NOT_READY, { retryable: true }))
+    win.setFullScreen(input.fullScreen)
+    return Promise.resolve(ipcOk(null))
   })
 
   on(IPC.ensureStream, async (input) => {

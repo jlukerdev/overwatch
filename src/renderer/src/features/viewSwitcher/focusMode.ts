@@ -15,7 +15,8 @@
 //  - **Only on the wall.** Focus mode applies while the Live screen is showing and the View editor
 //    is not (`focusModeApplies`). Going to another screen or opening the editor turns it off, so
 //    the chrome is back and stays back.
-//  - **Session only.** Nothing here is stored: a relaunch never opens without its chrome.
+//  - **Remembered per machine** (./focusPrefs). The request is stored, so a window closed in focus
+//    mode opens in it again once Live shows; every drop stores "off". Never in a perf run.
 //  - **CON-5 still holds.** The header carries the connection indicator, so while it is hidden any
 //    endpoint that is not `connected` is shown as an always-visible pill beside the exit control
 //    (`focusModeAlerts`). Access counts only while it is switched on (DOOR-0), as in the header.

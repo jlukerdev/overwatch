@@ -94,7 +94,7 @@
 
 - `<userData>/config.json`: the app `mode`, Protect mode's Views, door links, the Access polling intervals, UI prefs, and the `rtsp` block (stream ids and names, RTSP mode's Views and last View; never an address). Schema in SPEC §6
 - `<userData>/secrets.bin`: safeStorage-encrypted `{ protectApiKey, accessToken, rtspUrls }`, where `rtspUrls` is `{ "<streamId>": { high?, medium?, low? } }`
-- `<userData>/window-state.json`: the main window's last normal bounds (WIN-1)
+- `<userData>/window-state.json`: the main window's last normal bounds and whether it was maximized or full screen (WIN-1)
 - `<userData>/logs/app.log`: every main-process console line, the startup line, crashes and the renderer's warnings/errors, as `<time> <LEVEL> <message>`; rotated before 5 MiB to `app.log.1`…`.3`; written by `src/main/logger.ts`, every line passed through the redactor `src/main/log/redact.ts` first (NFR-9). Help → Show Log Files opens the folder
 - `<userData>/logs/unlock.log`: JSON Lines, one line per unlock, Doors screen door action and emergency change; rotated to `unlock.log.1` above 1 MiB; `src/main/access/unlockLog.ts` (DOOR-5)
 - `<userData>/go2rtc.yaml`: generated on every launch and deleted once go2rtc answers, since it can hold stream sources. Never hand-edited

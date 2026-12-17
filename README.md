@@ -18,7 +18,7 @@ OverWatch talks straight to your UniFi console over your local network, using Ub
 - **Rotating cells:** a cell can cycle through several cameras on a timer, switch to a camera when it sees motion, or both.
 - **Audio:** listen to one camera at a time.
 - **Doors (optional):** with UniFi Access, unlock the door linked to a camera from its cell. The Doors screen shows every door's lock state and lock rules, and lockdown and evacuation.
-- **Focus mode** hides everything but the video.
+- **Focus mode** hides everything but the video, and OverWatch reopens in it, maximized or full screen, if that is how you left it.
 - **RTSP streams:** no UniFi console? Add any camera by its RTSP address and use the same Views, fill, zoom and audio.
 
 <table>

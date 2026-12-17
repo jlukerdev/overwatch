@@ -30,15 +30,25 @@
 // for the whole window: the header is then not drawn (and Live hides its switcher). The request is
 // state here because the header is; it applies only while Live is showing and the editor is closed
 // (`focusModeApplies`), and it is dropped on leaving Live or opening the editor, so the chrome is
-// back for good. It is never stored: a launch always has its header. While the header is hidden,
-// Live shows the endpoints that are not connected itself (CON-5).
+// back for good. The request is remembered per machine (VIEW-4, features/viewSwitcher/focusPrefs.ts):
+// it starts from what was stored and every change is stored, drops included, so a window closed in
+// focus mode opens in it again as soon as Live shows — at launch, or when the user first goes there
+// from the screen the launch chose (only *leaving* Live drops it). A perf run ignores the stored
+// value, since the harness clicks the header's "Live". While the header is hidden, Live shows the
+// endpoints that are not connected itself (CON-5).
+//
+// **Full screen** (WIN-2, features/window/useFullScreen.ts). An icon-only button just before the
+// Settings gear makes the window full screen or leaves it; it follows the window's real state, so
+// View → Toggle Full Screen and the OS's own control move it too. In focus mode, with no header,
+// Live offers "Exit full screen" beside "Exit focus mode".
 //
 // **The two modes** (MODE-3, ./navScreens). Everything above is Protect mode. In RTSP mode the nav
 // is **Streams** then **Live**: there are no Cameras or Doors screens and no connection badges (no
 // console). A screen the current mode does not have — Cameras or Doors after a switch to RTSP,
 // Streams after a switch back, Doors once Access is saved as off — moves to Settings, where the
 // switch was made. A mode switch also closes the View editor and ends focus mode, since each mode
-// has its own Views (MODE-4).
+// has its own Views (MODE-4). The first load's mode is not a switch: a remembered focus mode
+// survives a launch in RTSP mode.
 import { useEffect, useState, type JSX } from 'react'
 import { CameraList } from './features/cameras/CameraList'
 import { DoorsScreen } from './features/doors/DoorsScreen'
@@ -47,6 +57,14 @@ import { SettingsPage } from './features/settings/SettingsPage'
 import { ConnectionBadge } from './features/status/ConnectionBadge'
 import { StreamsScreen } from './features/streams/StreamsScreen'
 import { focusModeApplies } from './features/viewSwitcher/focusMode'
+import {
+  isPerfRun,
+  pageSearch,
+  readFocusRequested,
+  writeFocusRequested,
+} from './features/viewSwitcher/focusPrefs'
+import { switcherStorage } from './features/viewSwitcher/switcherPrefs'
+import { useFullScreen } from './features/window/useFullScreen'
 import { initialScreen, type Screen } from './initialScreen'
 import { navClass } from './navClass'
 import { navScreens, screenAvailable, type NavScreen } from './navScreens'
@@ -58,6 +76,8 @@ import {
   AppIcon,
   CameraIcon,
   DoorIcon,
+  ExitFullScreenIcon,
+  FullScreenIcon,
   GearIcon,
   GridIcon,
   RefreshIcon,
@@ -80,20 +100,33 @@ export function App(): JSX.Element {
   // DOOR-0: the saved switch, not Settings' unsaved checkbox.
   const accessEnabled = useAppStore((s) => s.settings?.console.accessEnabled ?? false)
   // MODE-1: Protect until the first load says otherwise.
-  const mode = useAppStore((s) => s.settings?.mode ?? 'protect')
+  const loadedMode = useAppStore((s) => s.settings?.mode ?? null)
+  const mode = loadedMode ?? 'protect'
+  const [fullScreen, setFullScreen] = useFullScreen()
 
   const [screen, setScreen] = useState<Screen | null>(null)
   // The id of the View the editor is on, or `null` when not editing (see the header).
   const [editingViewId, setEditingViewId] = useState<string | null>(null)
-  // The user asked for focus mode; whether it applies right now is `focusMode` below.
-  const [focusRequested, setFocusRequested] = useState(false)
-  // The mode the editor and focus mode belong to; a switch drops both (header). Adjusted during
-  // render, so the editor is never drawn with the other mode's Views.
-  const [modeShown, setModeShown] = useState(mode)
-  if (mode !== modeShown) {
-    setModeShown(mode)
-    setEditingViewId(null)
-    setFocusRequested(false)
+  // VIEW-4: a perf run neither reads nor writes the remembered focus mode (header).
+  const [perfRun] = useState(() => isPerfRun(pageSearch()))
+  // The user asked for focus mode; whether it applies right now is `focusMode` below. Starts from
+  // the stored request, and every change is stored (VIEW-4).
+  const [focusRequested, setFocusRequested] = useState(() =>
+    readFocusRequested(switcherStorage(), perfRun),
+  )
+  useEffect(() => {
+    writeFocusRequested(switcherStorage(), perfRun, focusRequested)
+  }, [perfRun, focusRequested])
+  // The mode the editor and focus mode belong to; a switch drops both (header). `null` until the
+  // first load, which is not a switch. Adjusted during render, so the editor is never drawn with
+  // the other mode's Views.
+  const [modeShown, setModeShown] = useState(loadedMode)
+  if (loadedMode !== null && loadedMode !== modeShown) {
+    setModeShown(loadedMode)
+    if (modeShown !== null) {
+      setEditingViewId(null)
+      setFocusRequested(false)
+    }
   }
 
   useEffect(() => {
@@ -137,8 +170,9 @@ export function App(): JSX.Element {
     void confirmLeave(confirmDialog).then((leave) => {
       if (!leave) return
       setScreen(next)
-      // Leaving Live ends focus mode, so coming back shows the chrome.
-      setFocusRequested(false)
+      // Leaving Live ends focus mode, so coming back shows the chrome. Going *to* Live keeps a
+      // request remembered from the last session (VIEW-4).
+      if (current === 'grid') setFocusRequested(false)
     })
   }
 
@@ -214,6 +248,19 @@ export function App(): JSX.Element {
               go('settings')
             }}
           />
+          {/* WIN-2: follows the window's real state, whoever changed it. */}
+          <button
+            type="button"
+            className={`${navClass(false)} app__navButton--icon`}
+            aria-label={fullScreen ? 'Exit full screen' : 'Full screen'}
+            title={fullScreen ? 'Exit full screen' : 'Full screen'}
+            aria-pressed={fullScreen}
+            onClick={() => {
+              setFullScreen(!fullScreen)
+            }}
+          >
+            {fullScreen ? <ExitFullScreenIcon /> : <FullScreenIcon />}
+          </button>
           {/* Settings is not a nav tab (P5.8): an icon-only button at the header's very end. */}
           <button
             type="button"
@@ -256,6 +303,10 @@ export function App(): JSX.Element {
             onEditingChange={setEditing}
             focusMode={focusMode}
             onFocusModeChange={setFocusRequested}
+            fullScreen={fullScreen}
+            onExitFullScreen={() => {
+              setFullScreen(false)
+            }}
             onOpenSettings={() => {
               go('settings')
             }}

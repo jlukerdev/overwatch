@@ -42,6 +42,12 @@
 // connection indicator is hidden and CON-5 wants it on screen at all times. `Esc` is untouched:
 // it leaves fill (FILL-1) and never focus mode. A press of either button moves the keyboard focus
 // to its counterpart, since the pressed one has just left the screen.
+//
+// **Full screen in focus mode** (WIN-2). The header's full-screen button is hidden with the header,
+// so while the window is full screen the bar also has an "Exit full screen" control after "Exit
+// focus mode", with the same look and the same reveal: shown on pointer movement for one idle
+// delay, always in the tab order, shown while it has keyboard focus. Once the window has left full
+// screen it is gone, so a press hands the keyboard focus to "Exit focus mode".
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import type { ConnectionStatus } from '@shared/ipc'
 import type { View } from '@shared/models'
@@ -59,6 +65,7 @@ import {
   CameraIcon,
   CameraOffIcon,
   CollapseIcon,
+  ExitFullScreenIcon,
   GearIcon,
   GridIcon,
   PlusIcon,
@@ -83,6 +90,10 @@ export interface LiveScreenProps {
   /** Focus mode is on: the header is hidden (App) and so is the switcher. Owned by App. */
   readonly focusMode: boolean
   readonly onFocusModeChange: (on: boolean) => void
+  /** WIN-2: the window is full screen (main's state, via App). */
+  readonly fullScreen: boolean
+  /** WIN-2: asks main to leave full screen. */
+  readonly onExitFullScreen: () => void
   readonly onOpenSettings: () => void
   /**
    * The Cameras screen is where the console is connected and its list is refreshed; in RTSP mode
@@ -118,6 +129,8 @@ interface LiveWallProps extends Omit<LiveScreenProps, 'editingViewId' | 'onEditi
 function LiveWall({
   focusMode,
   onFocusModeChange,
+  fullScreen,
+  onExitFullScreen,
   onEditView,
   onOpenSettings,
   onOpenCameras,
@@ -138,6 +151,14 @@ function LiveWall({
     handFocus.current = false
     ;(focusMode ? exitButton : enterButton).current?.focus()
   }, [focusMode])
+  // WIN-2: set by a press of "Exit full screen"; "Exit focus mode" takes the focus once the window
+  // has left full screen and the pressed control is gone.
+  const handFocusFromFullScreen = useRef(false)
+  useEffect(() => {
+    if (fullScreen || !handFocusFromFullScreen.current) return
+    handFocusFromFullScreen.current = false
+    exitButton.current?.focus()
+  }, [fullScreen])
 
   // `F` toggles. Installed once; the latest state is read through a ref (as the View shortcuts do).
   const latest = useRef({ focusMode, onFocusModeChange, revealExit })
@@ -206,6 +227,21 @@ function LiveWall({
                 F
               </kbd>
             </button>
+            {fullScreen ? (
+              <button
+                type="button"
+                className="focusBar__exit"
+                aria-label="Exit full screen"
+                title="Exit full screen"
+                onClick={() => {
+                  handFocusFromFullScreen.current = true
+                  onExitFullScreen()
+                }}
+              >
+                <ExitFullScreenIcon />
+                Exit full screen
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>

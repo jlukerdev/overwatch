@@ -212,8 +212,8 @@ body,
 }
 
 /*
- * An icon-only header button (the Settings gear at the header's end, P5.8): a square the height
- * of a nav button, with the same states and the same active look.
+ * An icon-only header button (the full-screen button, WIN-2, and the Settings gear at the header's
+ * end, P5.8): a square the height of a nav button, with the same states and the same active look.
  */
 .app__navButton--icon {
   flex-shrink: 0;

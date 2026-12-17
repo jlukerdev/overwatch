@@ -40,6 +40,7 @@ import {
   type UnlockResult,
   type Unsubscribe,
   type ViewProtectApi,
+  type WindowState,
 } from '@shared/ipc'
 
 /** First line of a zod issue list, for a message the UI can show. */
@@ -149,6 +150,7 @@ const impl: ViewProtectApi = {
     call(IPC.setDoorEmergency, input),
   setAccessPolling: (input): Promise<IpcResult<AppState>> => call(IPC.setAccessPolling, input),
   setViewVisible: (input): Promise<IpcResult<PowerState>> => call(IPC.setViewVisible, input),
+  setFullScreen: (input): Promise<IpcResult<null>> => call(IPC.setFullScreen, input),
 
   onConnection: (listener: (status: ConnectionStatus) => void): Unsubscribe =>
     subscribe(IPC_EVENTS.connection, listener),
@@ -172,6 +174,8 @@ const impl: ViewProtectApi = {
   // NFR-7 (P6.2): a hint to retry now; validated like the rest.
   onRecover: (listener: (event: Recover) => void): Unsubscribe =>
     subscribe(IPC_EVENTS.recover, listener),
+  onWindowState: (listener: (state: WindowState) => void): Unsubscribe =>
+    subscribe(IPC_EVENTS.windowState, listener),
 }
 
 contextBridge.exposeInMainWorld(BRIDGE_KEY, Object.freeze(impl))

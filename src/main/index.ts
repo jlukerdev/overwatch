@@ -16,7 +16,7 @@ import {
   session,
   shell,
 } from 'electron'
-import { IPC_EVENTS, type Recover, type RecoverReason } from '@shared/ipc'
+import { IPC_EVENTS, PERF_RUN_QUERY_PARAM, type Recover, type RecoverReason } from '@shared/ipc'
 import type { View } from '@shared/models'
 import { STREAM_RUNTIME_DOWN, type StreamRuntime } from '@shared/streams'
 import { buildAppMenuTemplate } from './appMenu'
@@ -61,12 +61,13 @@ import { createStreamRegistry, type StreamRegistry } from './streams/registry'
 import { createConfigPinStore, createPinPersistence } from './tls/configPinStore'
 import { createPinRegistry, type PinRegistry } from './tls/pinning'
 import {
+  createShowRestored,
   DEFAULT_WINDOW_SIZE,
   fitBoundsToDisplays,
-  readSavedWindowBounds,
+  readSavedWindowState,
   trackWindowState,
   WINDOW_STATE_FILE,
-  type Rect,
+  type WindowState,
 } from './windowState'
 
 // With ELECTRON_RUN_AS_NODE set, the Electron binary runs as a plain Node interpreter: `app` and
@@ -798,7 +799,7 @@ function applyBranding(): void {
   if (isMac && !app.isPackaged && icon !== undefined) app.dock?.setIcon(icon)
 }
 
-/** P7.1: `<userData>/window-state.json`, the window's last normal size and place. */
+/** P7.1, WIN-1: `<userData>/window-state.json`, the window's last normal size, place and state. */
 function windowStatePath(): string {
   return join(app.getPath('userData'), WINDOW_STATE_FILE)
 }
@@ -808,19 +809,33 @@ const logWindowState = (line: string): void => {
 }
 
 /**
- * P7.1: the bounds to give the window — the last session's, if they still fit on a connected
- * display (src/main/windowState.ts) — or null for the default size, which Electron centres. A perf
- * run always gets the default: its summary records the window size, and runs must compare.
+ * P7.1, WIN-1: the last session's window state (src/main/windowState.ts), or null for a first run
+ * or an unusable file. `bounds` is null when the saved place no longer fits on a connected display:
+ * the window then keeps the default size, which Electron centres, but the maximized / full-screen
+ * flags still apply. A perf run always gets null: its summary records the window size, and runs
+ * must compare.
  */
-function restoredWindowBounds(): Rect | null {
+function restoredWindowState(): {
+  bounds: WindowState['bounds'] | null
+  maximized: boolean
+  fullScreen: boolean
+} | null {
   if (perfConfig !== null) return null
-  const saved = readSavedWindowBounds(() => readFileSync(windowStatePath(), 'utf8'), logWindowState)
+  const saved = readSavedWindowState(() => readFileSync(windowStatePath(), 'utf8'), logWindowState)
   if (saved === null) return null
-  const fitted = fitBoundsToDisplays(saved, screen.getAllDisplays())
+  const fitted = fitBoundsToDisplays(saved.bounds, screen.getAllDisplays())
   if (fitted === null) {
     logWindowState('the saved place is not on a connected display; using the default size')
   }
-  return fitted
+  return { bounds: fitted, maximized: saved.maximized, fullScreen: saved.fullScreen }
+}
+
+/** The dev server's URL with `query` added (or as it is, for none). */
+function withQuery(url: string, query: Readonly<Record<string, string>> | null): string {
+  if (query === null) return url
+  const out = new URL(url)
+  for (const [key, value] of Object.entries(query)) out.searchParams.set(key, value)
+  return out.toString()
 }
 
 function createWindow(): void {
@@ -847,12 +862,13 @@ function createWindow(): void {
   mainWindow = win
   // P7.1: the last session's size and place, applied after construction and before the window is
   // shown (`show: false`): constructor bounds can be scaled by the primary display's factor on
-  // Windows with mixed DPI, `setBounds` is not. Then save the normal bounds as the window moves and
-  // resizes, and once more on close — not during a perf run, which must not change the next launch.
-  // The tracker is told what was restored, so the `move` / `resize` from `setBounds` (if it arrives
-  // after this) writes nothing unless the window ended up somewhere else.
-  const restored = restoredWindowBounds()
-  if (restored !== null) win.setBounds(restored)
+  // Windows with mixed DPI, `setBounds` is not. Then save the normal bounds and the maximized /
+  // full-screen flags (WIN-1) as they change, and once more on close — not during a perf run, which
+  // must not change the next launch. The tracker is told what was restored, so the events that
+  // `setBounds`, `maximize()` and `setFullScreen()` fire write nothing unless the window ended up
+  // somewhere else.
+  const saved = restoredWindowState()
+  if (saved?.bounds != null) win.setBounds(saved.bounds)
   if (perfConfig === null) {
     const path = windowStatePath()
     trackWindowState({
@@ -861,12 +877,33 @@ function createWindow(): void {
         writeFileAtomicSync(path, text)
       },
       log: logWindowState,
-      restored,
+      // Bounds that did not fit are the default size Electron centred: what the window has now.
+      restored:
+        saved === null
+          ? null
+          : {
+              bounds: saved.bounds ?? win.getNormalBounds(),
+              maximized: saved.maximized,
+              fullScreen: saved.fullScreen,
+            },
     })
   }
 
-  win.once('ready-to-show', () => {
-    win.show()
+  // WIN-1: maximized before the first `show()`, so Windows and Linux draw the first frame
+  // maximized (`maximize()` also shows a hidden window, but without focus; `show()` focuses). Full
+  // screen once the window is visible: macOS native full screen animates from a window on screen
+  // and ignores a hidden one. Both flags set: full screen over a maximized window, so leaving full
+  // screen returns to maximized. One helper that runs once, for both paths that show the window.
+  const showRestored = createShowRestored(win, saved)
+  win.once('ready-to-show', showRestored)
+  // WIN-2: the renderer's full-screen button follows the window, whoever changed it (the button,
+  // View → Toggle Full Screen, the OS's own control), and hears the current state once per
+  // completed load (below), so it is right after a reload too.
+  win.on('enter-full-screen', () => {
+    sendToRenderer(IPC_EVENTS.windowState.channel, { fullScreen: true })
+  })
+  win.on('leave-full-screen', () => {
+    sendToRenderer(IPC_EVENTS.windowState.channel, { fullScreen: false })
   })
   // The go2rtc runtime is not part of `AppState` (SPEC §6.1), so a renderer that mounts after the
   // sidecar came up would never hear about it: `onRuntimeChange` had already fired, and the next
@@ -878,12 +915,13 @@ function createWindow(): void {
       IPC_EVENTS.streamRuntime.channel,
       streamRuntimePayload(go2rtc?.runtime() ?? null),
     )
+    sendToRenderer(IPC_EVENTS.windowState.channel, { fullScreen: win.isFullScreen() })
   })
   // If the renderer fails to load, ready-to-show may never fire: show the window anyway.
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
     if (errorCode === ERR_ABORTED) return
     console.error(`Renderer failed to load ${validatedURL}: ${errorDescription}`, errorCode)
-    if (!win.isDestroyed() && !win.isVisible()) win.show()
+    if (!win.isDestroyed() && !win.isVisible()) showRestored()
   })
   // The page is gone: it reloaded, its process crashed, or the window closed. A renderer in any of
   // those states never gets to say "stop", so everything it had asked for ends here:
@@ -940,7 +978,13 @@ function createWindow(): void {
     if (choice === 0) event.preventDefault()
   })
 
-  const load = rendererDevUrl ? win.loadURL(rendererDevUrl) : win.loadFile(rendererIndexPath)
+  // A perf run marks the URL (`PERF_RUN_QUERY_PARAM`), so the renderer never opens it in a focus
+  // mode remembered from an ordinary session (VIEW-4): the harness clicks the header's "Live".
+  // A reload keeps the query.
+  const perfQuery = perfConfig === null ? null : { [PERF_RUN_QUERY_PARAM]: '1' }
+  const load = rendererDevUrl
+    ? win.loadURL(withQuery(rendererDevUrl, perfQuery))
+    : win.loadFile(rendererIndexPath, perfQuery === null ? {} : { query: perfQuery })
   load.catch((err: unknown) => {
     console.error('Failed to load renderer:', err)
   })
@@ -1088,6 +1132,7 @@ if (!gotTheLock) {
           getManager: () => connection,
           getRegistry: () => streams,
           getPower: () => power,
+          getWindow: () => (mainWindow === null || mainWindow.isDestroyed() ? null : mainWindow),
           appVersion: () => app.getVersion(),
           ...(perfConfig === null
             ? {}

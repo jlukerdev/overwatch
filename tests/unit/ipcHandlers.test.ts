@@ -112,6 +112,8 @@ const UNUSABLE_PIN_ERROR = new Error(
 
 interface SetupOptions {
   readonly keystore?: boolean
+  /** Linux with no keyring: secrets kept with Electron's built-in key (F1.0.3-4). */
+  readonly keystorePlainText?: boolean
   readonly check?: PinCheckResult
   /** `config.json` holds something that is not a fingerprint, so the pin cannot be compared. */
   readonly brokenPin?: boolean
@@ -187,6 +189,7 @@ function setup(options: SetupOptions = {}) {
   }
   const services: IpcHandlerServices = {
     secrets,
+    keystorePlainText: options.keystorePlainText ?? false,
     credentials: { protectApiKey: API_KEY },
     get current() {
       return current
@@ -717,8 +720,18 @@ describe('getState (contract rule 3)', () => {
       value: {
         version: '0.1.0',
         keystoreAvailable: true,
+        keystorePlainText: false,
         secretsStored: { protectApiKey: true, accessToken: false, rtspUrls: {} },
       },
+    })
+  })
+
+  it('says when Linux keeps the secrets without a keyring (CON-2, F1.0.3-4)', async () => {
+    const linux = setup({ keystorePlainText: true })
+    const result = await linux.call(IPC.getState)
+    expect(result).toMatchObject({
+      ok: true,
+      value: { keystoreAvailable: true, keystorePlainText: true },
     })
   })
 

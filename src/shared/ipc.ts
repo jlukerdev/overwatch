@@ -244,10 +244,17 @@ export const AppStateSchema = z.object({
   version: z.string(),
   settings: SettingsSchema,
   /**
-   * False when `safeStorage` has no backing keystore. CON-2 forbids a plaintext fallback, so
-   * Settings has to say that a key cannot be saved and will be asked for again next launch.
+   * False when `safeStorage` has no backing keystore. CON-2 forbids a plaintext fallback (except the
+   * Linux fallback, see `keystorePlainText`), so Settings has to say that a key cannot be saved and
+   * will be asked for again next launch.
    */
   keystoreAvailable: z.boolean(),
+  /**
+   * True only on Linux when no system keyring was found and the secrets are kept with Electron's
+   * built-in fallback key (`basic_text`) instead: stored, but with basic protection only (user
+   * decision, F1.0.3-4). Settings warns. Always false on macOS and Windows.
+   */
+  keystorePlainText: z.boolean(),
   secretsStored: SecretsStoredSchema,
   connection: ConnectionStatusSchema,
   /** The inventory as main last read it (CAM-1). Empty before the first successful connect. */

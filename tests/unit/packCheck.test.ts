@@ -19,6 +19,8 @@ const CPU_X86_64 = 0x01000007
 const CPU_ARM64 = 0x0100000c
 const PE_AMD64 = 0x8664
 const PE_ARM64 = 0xaa64
+const EM_X86_64 = 0x3e
+const EM_AARCH64 = 0xb7
 
 /** A 4096-byte buffer starting with a 64-bit little-endian Mach-O header. */
 function machO(cputype: number): Uint8Array {
@@ -39,6 +41,14 @@ function pe(machine: number): Uint8Array {
   dv.setUint32(0x3c, peOffset, true)
   buf.set([0x50, 0x45, 0, 0], peOffset) // PE\0\0
   dv.setUint16(peOffset + 4, machine, true)
+  return buf
+}
+
+/** A 4096-byte buffer starting with a 64-bit little-endian ELF identification + e_machine. */
+function elf(machine: number): Uint8Array {
+  const buf = new Uint8Array(4096)
+  buf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1], 0) // \x7fELF, ELFCLASS64, ELFDATA2LSB, EV_CURRENT
+  new DataView(buf.buffer).setUint16(0x12, machine, true)
   return buf
 }
 
@@ -66,6 +76,21 @@ describe('detectBinaryArch', () => {
     expect(detectBinaryArch(pe(0x14c))).toEqual({ format: 'pe', arch: undefined, machine: 0x14c })
   })
 
+  it('reads ELF machine types', () => {
+    expect(detectBinaryArch(elf(EM_AARCH64))).toEqual({
+      format: 'elf',
+      arch: 'arm64',
+      machine: EM_AARCH64,
+    })
+    expect(detectBinaryArch(elf(EM_X86_64))).toEqual({
+      format: 'elf',
+      arch: 'x64',
+      machine: EM_X86_64,
+    })
+    // EM_ARM (32-bit ARM machine value, in an otherwise 64-bit header).
+    expect(detectBinaryArch(elf(0x28))).toEqual({ format: 'elf', arch: undefined, machine: 0x28 })
+  })
+
   it('rejects anything else', () => {
     expect(detectBinaryArch(new TextEncoder().encode('#!/bin/sh\necho hi\n'))).toBeUndefined()
     expect(detectBinaryArch(new Uint8Array(0))).toBeUndefined()
@@ -80,6 +105,14 @@ describe('detectBinaryArch', () => {
     const noSig = pe(PE_AMD64)
     noSig[0x80] = 0
     expect(detectBinaryArch(noSig)).toBeUndefined()
+    // 32-bit (ELFCLASS32) and big-endian ELF, and an ELF header cut short before e_machine.
+    const elf32 = elf(EM_AARCH64)
+    elf32[4] = 1
+    expect(detectBinaryArch(elf32)).toBeUndefined()
+    const elfBe = elf(EM_AARCH64)
+    elfBe[5] = 2
+    expect(detectBinaryArch(elfBe)).toBeUndefined()
+    expect(detectBinaryArch(elf(EM_AARCH64).subarray(0, 0x12))).toBeUndefined()
   })
 })
 
@@ -98,6 +131,7 @@ describe('checkPackagedGo2rtc', () => {
     ['darwin', 'x64', machO(CPU_X86_64)],
     ['win32', 'x64', pe(PE_AMD64)],
     ['win32', 'arm64', pe(PE_ARM64)],
+    ['linux', 'arm64', elf(EM_AARCH64)],
   ])('passes a correct %s-%s package', (platform, arch, header) => {
     expect(checkPackagedGo2rtc(manifest, platform, arch, packaged(header))).toEqual([])
   })
@@ -108,7 +142,7 @@ describe('checkPackagedGo2rtc', () => {
   })
 
   it('rejects a target the manifest does not know', () => {
-    const problems = checkPackagedGo2rtc(manifest, 'linux', 'x64', packaged(machO(CPU_X86_64)))
+    const problems = checkPackagedGo2rtc(manifest, 'linux', 'x64', packaged(elf(EM_X86_64)))
     expect(problems).toHaveLength(1)
     expect(problems[0]).toMatch(/linux-x64 is not a target/)
     expect(checkPackagedGo2rtc(manifest, 'darwin', 'universal', packaged(machO(1)))[0]).toMatch(
@@ -173,14 +207,23 @@ describe('checkPackagedGo2rtc', () => {
     expect(checkPackagedGo2rtc(manifest, 'win32', 'x64', packaged(pe(0x14c)))).toEqual([
       'the go2rtc binary is built for unknown CPU 0x14c, but the target is x64',
     ])
+    expect(checkPackagedGo2rtc(manifest, 'linux', 'arm64', packaged(elf(EM_X86_64)))).toEqual([
+      'the go2rtc binary is built for x64, but the target is arm64',
+    ])
   })
 
   it('reports a binary for the wrong OS', () => {
     expect(checkPackagedGo2rtc(manifest, 'win32', 'x64', packaged(machO(CPU_X86_64)))).toEqual([
-      'the go2rtc binary is a mach-o file, but win32-x64 needs pe',
+      'the go2rtc binary is a 64-bit Mach-O file, but win32-x64 needs a Windows PE file',
     ])
     expect(checkPackagedGo2rtc(manifest, 'darwin', 'x64', packaged(pe(PE_AMD64)))).toEqual([
-      'the go2rtc binary is a pe file, but darwin-x64 needs mach-o',
+      'the go2rtc binary is a Windows PE file, but darwin-x64 needs a 64-bit Mach-O file',
+    ])
+    expect(checkPackagedGo2rtc(manifest, 'linux', 'arm64', packaged(machO(CPU_ARM64)))).toEqual([
+      'the go2rtc binary is a 64-bit Mach-O file, but linux-arm64 needs a 64-bit ELF file',
+    ])
+    expect(checkPackagedGo2rtc(manifest, 'darwin', 'arm64', packaged(elf(EM_AARCH64)))).toEqual([
+      'the go2rtc binary is a 64-bit ELF file, but darwin-arm64 needs a 64-bit Mach-O file',
     ])
   })
 
@@ -191,6 +234,9 @@ describe('checkPackagedGo2rtc', () => {
     ])
     expect(checkPackagedGo2rtc(manifest, 'win32', 'x64', packaged(text))).toEqual([
       'the go2rtc binary is not a Windows PE file',
+    ])
+    expect(checkPackagedGo2rtc(manifest, 'linux', 'arm64', packaged(text))).toEqual([
+      'the go2rtc binary is not a 64-bit ELF file',
     ])
   })
 })

@@ -3,7 +3,9 @@
   "productName": "OverWatch",
   "version": "1.0.2",
   "private": true,
-  "description": "OverWatch: live camera grid Views for UniFi Protect or RTSP cameras, for Windows and macOS.",
+  "description": "OverWatch: live camera grid Views for UniFi Protect or RTSP cameras, for Windows, macOS and Raspberry Pi OS.",
+  "homepage": "https://github.com/jlukerdev/overwatch",
+  "desktopName": "overwatch.desktop",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "node scripts/electron-vite.ts dev",
@@ -26,6 +28,7 @@
     "dist": "npm run build && electron-builder",
     "dist:mac": "npm run dist -- --mac",
     "dist:win": "npm run dist -- --win",
+    "dist:linux": "npm run fetch:go2rtc -- --target linux-arm64 && npm run build && electron-builder --linux",
     "dist:all": "npm run dist -- --mac --win",
     "postinstall": "install-electron",
     "spike:protect": "node scripts/spikes/protect-spike.ts",

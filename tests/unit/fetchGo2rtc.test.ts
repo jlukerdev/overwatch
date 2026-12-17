@@ -8,6 +8,7 @@ import {
   findTarget,
   formatMarker,
   hostTargetId,
+  isArchiveAsset,
   isSafeEntryName,
   parseCliArgs,
   resolveTargets,
@@ -23,11 +24,41 @@ const manifest = validateManifest(
 )
 
 describe('go2rtc manifest', () => {
-  it('pins all four targets with distinct hashes', () => {
+  it('pins all five targets with distinct hashes', () => {
     expect(manifest.version).toMatch(/^v\d+\.\d+\.\d+$/)
     const ids = manifest.targets.map((t) => `${t.platform}-${t.arch}`).sort()
-    expect(ids).toEqual(['darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64'])
-    expect(new Set(manifest.targets.map((t) => t.sha256)).size).toBe(4)
+    expect(ids).toEqual(['darwin-arm64', 'darwin-x64', 'linux-arm64', 'win32-arm64', 'win32-x64'])
+    expect(new Set(manifest.targets.map((t) => t.sha256)).size).toBe(5)
+  })
+
+  it('pins linux-arm64 as a bare binary', () => {
+    const linux = findTarget(manifest, 'linux-arm64')
+    expect(linux).toMatchObject({ asset: 'go2rtc_linux_arm64', binary: 'go2rtc_linux_arm64' })
+    expect(isArchiveAsset(linux.asset)).toBe(false)
+    expect(isArchiveAsset(findTarget(manifest, 'darwin-arm64').asset)).toBe(true)
+  })
+
+  it('accepts a bare-binary asset only when binary names the asset', () => {
+    const bare = {
+      platform: 'linux',
+      arch: 'arm64',
+      asset: 'go2rtc_linux_arm64',
+      sha256: 'a'.repeat(64),
+      binary: 'go2rtc_linux_arm64',
+    }
+    expect(validateManifest({ version: 'v1.9.15', targets: [bare] }).targets).toEqual([bare])
+    expect(() =>
+      validateManifest({ version: 'v1.9.15', targets: [{ ...bare, binary: 'go2rtc' }] }),
+    ).toThrow(/bare binary, so binary must equal its asset/)
+  })
+
+  it('rejects unsafe asset names', () => {
+    const [first] = manifest.targets
+    if (!first) throw new Error('manifest has no targets')
+    for (const asset of ['../go2rtc', '-go2rtc', '.go2rtc', 'go2rtc/x', 'go 2rtc', '']) {
+      const bad = { version: 'v1.9.15', targets: [{ ...first, asset, binary: asset }] }
+      expect(() => validateManifest(bad)).toThrow(/invalid (asset|binary)/)
+    }
   })
 
   it('rejects a malformed manifest', () => {
@@ -53,10 +84,12 @@ describe('hostTargetId', () => {
     expect(hostTargetId('darwin', 'x64')).toBe('darwin-x64')
     expect(hostTargetId('win32', 'x64')).toBe('win32-x64')
     expect(hostTargetId('win32', 'arm64')).toBe('win32-arm64')
+    expect(hostTargetId('linux', 'arm64')).toBe('linux-arm64')
   })
 
   it('throws for unsupported platforms and arches', () => {
-    expect(() => hostTargetId('linux', 'x64')).toThrow(/Unsupported host linux\/x64/)
+    expect(() => hostTargetId('freebsd', 'x64')).toThrow(/Unsupported host freebsd\/x64/)
+    expect(() => hostTargetId('linux', 'arm')).toThrow(/darwin\|win32\|linux/)
     expect(() => hostTargetId('darwin', 'ia32')).toThrow(/Unsupported host/)
   })
 })
@@ -88,7 +121,7 @@ describe('resolveTargets', () => {
   })
 
   it('returns everything for --all, even on an unsupported host', () => {
-    expect(resolveTargets(manifest, { all: true, targets: [] }, 'linux', 'x64')).toHaveLength(4)
+    expect(resolveTargets(manifest, { all: true, targets: [] }, 'freebsd', 'x64')).toHaveLength(5)
   })
 
   it('honours --target (deduplicated) and rejects unknown ids', () => {

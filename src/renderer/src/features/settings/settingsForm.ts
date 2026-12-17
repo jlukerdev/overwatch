@@ -227,3 +227,17 @@ export function describeEndpointStatus(status: EndpointStatus): string {
   if (status.version !== null) parts.push(`version ${status.version}`)
   return parts.join(' · ')
 }
+
+/**
+ * The Linux keystore notice (CON-2, F1.0.3-4): on Linux the secrets are always saved with Electron's
+ * built-in key, never in the system keyring (user decision: an autologin Pi leaves the keyring
+ * locked). Worded per mode, as MODE-3 asks of the keystore warning: in RTSP mode the secrets are the
+ * stream addresses (RTSP-2).
+ */
+export function keystorePlainTextNotice(mode: Settings['mode']): string {
+  return mode === 'rtsp'
+    ? 'On Linux, stream addresses are saved with only basic protection, not in a system ' +
+        'keyring. Anyone who can read your files could read them.'
+    : 'On Linux, your API key and token are saved with only basic protection, not in a system ' +
+        'keyring. Anyone who can read your files could read them.'
+}

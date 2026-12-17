@@ -1,6 +1,6 @@
 # OverWatch
 
-A desktop app for macOS and Windows that shows your UniFi Protect cameras live, in grid layouts you design. It can also unlock UniFi Access doors. Without a UniFi console, it can show any camera that has an RTSP address instead.
+A desktop app for macOS, Windows and Raspberry Pi OS that shows your UniFi Protect cameras live, in grid layouts you design. It can also unlock UniFi Access doors. Without a UniFi console, it can show any camera that has an RTSP address instead.
 
 OverWatch talks straight to your UniFi console over your local network, using Ubiquiti's official Protect Integration API, or straight to your RTSP cameras. It has no cloud service, no account and no telemetry.
 
@@ -45,13 +45,14 @@ OverWatch talks straight to your UniFi console over your local network, using Ub
 - A 64-bit computer running one of:
   - **macOS 12 (Monterey) or later**, on Apple silicon or Intel
   - **Windows 10 or 11**, on x64 or ARM64
+  - **Raspberry Pi OS (64-bit, Bookworm or later)** on a **Raspberry Pi 5**
 - For UniFi cameras:
   - A UniFi console running **UniFi Protect** on the same network or reached over a VPN. The Protect Integration API it is built against is **v7.3.74**.
   - A Protect **Integration API key**, created in Protect under *Integrations*
 - Or, for any other camera: its **RTSP address** (`rtsp://` or `rtsps://`), reachable from this computer. No UniFi console is needed.
 - For doors: **UniFi Access** and an Access API token. The Access API it is built against is **v4.2.16**. Access 1.9.1 or later is required, and some features need newer: lock rules and emergency status need 1.24.6, and door-state push needs 1.20.11.
 
-Installers are built for Apple silicon Macs, Intel Macs and Windows x64 (see below). Windows on ARM needs its own build.
+Installers are built for Apple silicon Macs, Intel Macs, Windows x64 and the Raspberry Pi 5 (see below). Windows on ARM needs its own build.
 
 ## Building from source
 
@@ -77,11 +78,13 @@ Download the installer for your computer from the [latest release](https://githu
 | Mac with Apple silicon (M1 or later) | `OverWatch-<version>-arm64.dmg` |
 | Mac with an Intel processor | `OverWatch-<version>-x64.dmg` |
 | Windows x64 | `OverWatch-<version>-x64.exe` |
+| Raspberry Pi 5 (64-bit Raspberry Pi OS) | `OverWatch-<version>-arm64.deb` |
 
 Not sure which Mac you have? Choose *Apple menu → About This Mac*: it lists a **Chip** (Apple silicon) or a **Processor** (Intel).
 
 - **macOS:** open the `.dmg` and drag OverWatch into Applications.
 - **Windows:** run the `.exe` and follow the steps. It asks whether to install for you only or for everyone on the computer (that needs an administrator), and lets you choose the folder. Either way your Views and settings are kept per user.
+- **Raspberry Pi:** in a terminal, run `sudo apt install ./OverWatch-<version>-arm64.deb` from the folder you downloaded it to. OverWatch then appears under *Sound & Video* in the menu. To remove it: `sudo apt remove overwatch`.
 
 The builds aren't code-signed yet, so the first launch needs one extra step:
 
@@ -91,6 +94,8 @@ The builds aren't code-signed yet, so the first launch needs one extra step:
 After installing a new version on a Mac, macOS may ask once whether OverWatch can use its keychain item ("OverWatch Safe Storage"). Choose **Always Allow**: that is where your API key and stream addresses are kept.
 
 Installing a newer version over an older one keeps your Views and settings.
+
+**Raspberry Pi notes.** The Pi 5 decodes video on its processor, so keep big grids on low quality. On Raspberry Pi OS, OverWatch does not use the desktop keyring, so it can start after an automatic login without asking for a keyring password. Your API key and stream addresses are saved with only basic protection, and Settings shows a warning saying so: anyone who can read your files could read them.
 
 ## First run
 
@@ -123,7 +128,7 @@ In RTSP streams mode:
 
 ## Privacy and security
 
-- Your API key, token and RTSP stream addresses are encrypted with the operating system's keystore (Keychain on macOS, DPAPI on Windows). They are never stored in plain text and never shown again once saved.
+- Your API key, token and RTSP stream addresses are encrypted with the operating system's keystore (Keychain on macOS, DPAPI on Windows, on Raspberry Pi OS only basic protection, see Raspberry Pi notes). They are never shown again once saved, and on macOS and Windows never stored in plain text.
 - OverWatch connects only to your console, or in RTSP streams mode only to the stream addresses you entered. Video is relayed by a bundled [go2rtc](https://github.com/AlexxIT/go2rtc) that listens on this computer only.
 - Every door unlock needs you to press a button, and each attempt is written to a local log.
 

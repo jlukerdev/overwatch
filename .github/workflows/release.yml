@@ -5,8 +5,12 @@
 #   runner before the build (the renderer's version is fixed at build time, so electron-builder's
 #   extraMetadata alone is not enough). Being a prerelease, it never becomes "Latest".
 # - Push of a v* tag: a stable release. The tag must equal v<package.json version>.
-# All three installers (macOS arm64 + x64 DMGs, Windows x64 NSIS) build on one Apple silicon
-# runner with `dist:all`, as on a developer Mac (electron-builder.yml, NSIS toolset 1.2.1).
+# The `version` job works the version out once; both build jobs and the release use it.
+# The macOS arm64 + x64 DMGs and the Windows x64 NSIS installer build on one Apple silicon runner
+# with `dist:all`, as on a developer Mac (electron-builder.yml, NSIS toolset 1.2.1); that job also
+# runs lint, format check and tests. The Raspberry Pi OS arm64 .deb builds on an x64 Ubuntu runner
+# with `dist:linux` (a cross-build: the app has no native modules, and electron-builder's fpm runs
+# on the x64 host). The release job publishes only when every installer is there.
 # None are code-signed; only GITHUB_TOKEN is needed.
 name: Release
 
@@ -22,8 +26,8 @@ permissions:
 # No concurrency group: each run has its own tag (run number), and a group would drop queued runs.
 
 jobs:
-  build:
-    runs-on: macos-latest
+  version:
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
@@ -32,7 +36,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: npm
       - name: Work out the version
         id: version
         env:
@@ -61,13 +64,23 @@ jobs:
             echo "::error::Releases are built only from main or a v* tag, not $REF."
             exit 1
           fi
+
+  build:
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
       - run: npm test
       - name: Set package.json to the release version
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: npm version --no-git-tag-version --allow-same-version "$VERSION"
       # predist fetches go2rtc for every target (SHA-256 checked); afterPack checks each packaged
       # copy. CSC_IDENTITY_AUTO_DISCOVERY=false keeps the ad-hoc identity ('-') from
@@ -81,32 +94,59 @@ jobs:
           name: installers
           if-no-files-found: error
           path: |
-            dist/OverWatch-${{ steps.version.outputs.version }}-arm64.dmg
-            dist/OverWatch-${{ steps.version.outputs.version }}-x64.dmg
-            dist/OverWatch-${{ steps.version.outputs.version }}-x64.exe
+            dist/OverWatch-${{ needs.version.outputs.version }}-arm64.dmg
+            dist/OverWatch-${{ needs.version.outputs.version }}-x64.dmg
+            dist/OverWatch-${{ needs.version.outputs.version }}-x64.exe
+
+  # Lint, format check and tests run once, in the build job above.
+  build-linux:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Set package.json to the release version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: npm version --no-git-tag-version --allow-same-version "$VERSION"
+      # dist:linux fetches only the linux-arm64 go2rtc (SHA-256 checked; a bare binary, so the
+      # runner's GNU tar is never needed); afterPack checks the packaged copy is the pinned arm64
+      # ELF binary.
+      - name: Build the Raspberry Pi OS package
+        run: npm run dist:linux -- --publish never
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installers-linux
+          if-no-files-found: error
+          path: dist/OverWatch-${{ needs.version.outputs.version }}-arm64.deb
 
   release:
-    needs: build
+    needs: [version, build, build-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: installers
+          pattern: installers*
+          merge-multiple: true
           path: installers
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-          VERSION: ${{ needs.build.outputs.version }}
-          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
           PAGES: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
         run: |
           ls -l installers
           # Fail if any expected installer is missing rather than publishing a partial release.
-          for f in arm64.dmg x64.dmg x64.exe; do
+          for f in arm64.dmg x64.dmg x64.exe arm64.deb; do
             test -f "installers/OverWatch-$VERSION-$f"
           done
           (cd installers && sha256sum OverWatch-* > SHA256SUMS.txt)
@@ -116,6 +156,7 @@ jobs:
           | Mac with Apple silicon (M1 or later) | \`OverWatch-$VERSION-arm64.dmg\` |
           | Mac with an Intel processor | \`OverWatch-$VERSION-x64.dmg\` |
           | Windows x64 | \`OverWatch-$VERSION-x64.exe\` |
+          | Raspberry Pi 5 (64-bit Raspberry Pi OS) | \`OverWatch-$VERSION-arm64.deb\` |
 
           The builds aren't code-signed yet, so the first launch needs one extra step: see [Install](https://github.com/$REPO#install) in the README.
 

@@ -3,12 +3,16 @@
 //
 //   node scripts/fetch-go2rtc.ts                 host platform/arch only
 //   node scripts/fetch-go2rtc.ts --all           every target in the manifest (in parallel)
-//   node scripts/fetch-go2rtc.ts --target win32-x64 [--target ...]
+//   node scripts/fetch-go2rtc.ts --target win32-x64 [--target ...]   (or linux-arm64, etc.)
 //   node scripts/fetch-go2rtc.ts --force         re-download even if the install is current
 //
-// Each zip is streamed to a per-target temp dir and its SHA-256 is checked against
-// scripts/go2rtc.manifest.json BEFORE anything is extracted. Only the expected binary is then
-// extracted with the system `tar` (bsdtar: macOS, Windows 10+) and moved into place.
+// Each asset is streamed to a per-target temp dir and its SHA-256 is checked against
+// scripts/go2rtc.manifest.json BEFORE it is used. For a zip (macOS, Windows) only the expected
+// binary is then extracted with bsdtar: the system `tar` on macOS and Windows 10+, `bsdtar` on
+// Linux (libarchive-tools; GNU tar cannot read zips). go2rtc publishes
+// its Linux builds as bare binaries, so for those the verified download itself is the binary and
+// nothing is extracted. Either way the binary is copied next to its destination, made executable
+// (not on Windows) and renamed into place, then the go2rtc.json marker is written last.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
@@ -37,6 +41,7 @@ import {
   describeRenameError,
   errorCode,
   formatMarker,
+  isArchiveAsset,
   outputBinaryName,
   parseCliArgs,
   resolveTargets,
@@ -103,17 +108,21 @@ async function fetchTarget(version: string, target: Go2rtcTarget, force: boolean
   const url = assetUrl(version, target.asset)
   const tmp = await mkdtemp(join(tmpdir(), `go2rtc-${id}-`))
   try {
-    const zipPath = join(tmp, target.asset)
+    const assetPath = join(tmp, target.asset)
     log(`downloading ${url}`)
-    const actual = await download(url, zipPath)
+    const actual = await download(url, assetPath)
     assertSha256(actual, target.sha256, target.asset)
-    log(`zip sha256 ok ${actual}`)
+    log(`${isArchiveAsset(target.asset) ? 'zip' : 'binary'} sha256 ok ${actual}`)
 
-    // Only after the checksum passes: extract just the expected entry.
-    const extractDir = join(tmp, 'extract')
-    await mkdir(extractDir)
-    await extractEntry(zipPath, extractDir, target.binary)
-    const extracted = join(extractDir, ...target.binary.split('/'))
+    // Only after the checksum passes: extract just the expected entry from a zip, or use the
+    // verified download as is when the asset is a bare binary.
+    let extracted = assetPath
+    if (isArchiveAsset(target.asset)) {
+      const extractDir = join(tmp, 'extract')
+      await mkdir(extractDir)
+      await extractEntry(assetPath, extractDir, target.binary)
+      extracted = join(extractDir, ...target.binary.split('/'))
+    }
     const info = await lstat(extracted).catch(() => undefined)
     if (!info?.isFile()) {
       throw new Error(`${target.asset} did not contain a regular file "${target.binary}"`)
@@ -158,8 +167,9 @@ async function extractEntry(zipPath: string, destDir: string, entry: string): Pr
   } catch (err) {
     if (errorCode(err) === 'ENOENT') {
       throw new Error(
-        `"${tar}" was not found. The fetch needs the system tar (bsdtar), which ships with ` +
-          'macOS and Windows 10 1803+.',
+        `"${tar}" was not found. Extracting a zip needs bsdtar, which ships with macOS and ` +
+          'Windows 10 1803+; on Linux install libarchive-tools, or fetch only Linux targets ' +
+          '(--target linux-arm64), which need no extraction.',
         { cause: err },
       )
     }
@@ -168,8 +178,12 @@ async function extractEntry(zipPath: string, destDir: string, entry: string): Pr
   }
 }
 
-/** On Windows, use the bundled bsdtar directly so GNU tar from Git/MSYS (no zip support) is never picked. */
+/**
+ * bsdtar, which reads zips. On Windows the bundled one is used directly so GNU tar from Git/MSYS
+ * is never picked; on Linux `tar` is GNU tar, so bsdtar is called by name.
+ */
 function tarCommand(): string {
+  if (process.platform === 'linux') return 'bsdtar'
   if (process.platform !== 'win32') return 'tar'
   return join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
 }

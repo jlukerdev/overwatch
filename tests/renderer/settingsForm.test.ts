@@ -17,6 +17,7 @@ import {
   formatFingerprint,
   hasUnsavedConsoleInput,
   isConsoleDirty,
+  keystorePlainTextNotice,
   type ConsoleDraft,
   type ConsoleField,
 } from '../../src/renderer/src/features/settings/settingsForm'
@@ -331,5 +332,27 @@ describe('describeEndpointStatus', () => {
 
   it('adds the version once a probe has reported one (CON-4)', () => {
     expect(describeEndpointStatus(status({ version: '6.4.21' }))).toContain('version 6.4.21')
+  })
+})
+
+describe('keystorePlainTextNotice (CON-2, F1.0.3-4: Linux, built-in key)', () => {
+  it('names the API key and token in Protect mode', () => {
+    expect(keystorePlainTextNotice('protect')).toBe(
+      'On Linux, your API key and token are saved with only basic protection, not in a system ' +
+        'keyring. Anyone who can read your files could read them.',
+    )
+  })
+
+  it('names the stream addresses in RTSP mode (MODE-3, RTSP-2)', () => {
+    expect(keystorePlainTextNotice('rtsp')).toBe(
+      'On Linux, stream addresses are saved with only basic protection, not in a system ' +
+        'keyring. Anyone who can read your files could read them.',
+    )
+  })
+
+  it('no longer sends the user to install a keyring', () => {
+    for (const mode of ['protect', 'rtsp'] as const) {
+      expect(keystorePlainTextNotice(mode)).not.toMatch(/gnome-keyring|was found/)
+    }
   })
 })

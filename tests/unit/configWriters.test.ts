@@ -94,6 +94,7 @@ async function setup() {
       current = next
     },
     credentials: {},
+    keystorePlainText: false,
     secrets: {
       isEncryptionAvailable: () => true,
       set: () => Promise.resolve(),

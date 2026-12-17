@@ -15,13 +15,13 @@ export interface PackagedGo2rtc {
   header: Uint8Array | undefined
 }
 
-export type BinaryFormat = 'mach-o' | 'pe'
+export type BinaryFormat = 'mach-o' | 'pe' | 'elf'
 
 export interface BinaryArch {
   format: BinaryFormat
   /** undefined when the format is known but the CPU type is neither arm64 nor x64. */
   arch: Go2rtcArch | undefined
-  /** Raw cputype (Mach-O) or machine (PE) value, for messages. */
+  /** Raw cputype (Mach-O), machine (PE) or e_machine (ELF) value, for messages. */
   machine: number
 }
 
@@ -31,6 +31,12 @@ const MACHO_CPU_ARM64 = 0x0100000c
 const PE_MACHINE_AMD64 = 0x8664
 const PE_MACHINE_ARM64 = 0xaa64
 const PE_LFANEW_OFFSET = 0x3c
+const ELF_MAGIC = 0x7f454c46 // "\x7fELF", read big-endian
+const ELF_CLASS_64 = 2
+const ELF_DATA_LSB = 1
+const ELF_MACHINE_OFFSET = 0x12
+const ELF_MACHINE_X86_64 = 0x3e
+const ELF_MACHINE_AARCH64 = 0xb7
 
 /** electron-builder's Arch enum (builder-util/out/arch.js): 1 = x64, 3 = arm64. */
 export function builderArchName(arch: number): string {
@@ -56,8 +62,9 @@ function view(header: Uint8Array): DataView {
 
 /**
  * Reads the executable format and CPU architecture from the first bytes of a binary: a 64-bit
- * little-endian Mach-O (cputype at offset 4) or a PE file (`MZ`, e_lfanew at 0x3c pointing at
- * `PE\0\0`, then the COFF machine field). Returns undefined for anything else.
+ * little-endian Mach-O (cputype at offset 4), a PE file (`MZ`, e_lfanew at 0x3c pointing at
+ * `PE\0\0`, then the COFF machine field) or a 64-bit little-endian ELF file (`\x7fELF`,
+ * EI_CLASS 2, EI_DATA 1, e_machine at 0x12). Returns undefined for anything else.
  */
 export function detectBinaryArch(header: Uint8Array): BinaryArch | undefined {
   const dv = view(header)
@@ -76,7 +83,31 @@ export function detectBinaryArch(header: Uint8Array): BinaryArch | undefined {
       machine === PE_MACHINE_AMD64 ? 'x64' : machine === PE_MACHINE_ARM64 ? 'arm64' : undefined
     return { format: 'pe', arch, machine }
   }
+  if (
+    header.byteLength >= ELF_MACHINE_OFFSET + 2 &&
+    dv.getUint32(0, false) === ELF_MAGIC &&
+    header[4] === ELF_CLASS_64 &&
+    header[5] === ELF_DATA_LSB
+  ) {
+    const machine = dv.getUint16(ELF_MACHINE_OFFSET, true)
+    const arch =
+      machine === ELF_MACHINE_AARCH64 ? 'arm64' : machine === ELF_MACHINE_X86_64 ? 'x64' : undefined
+    return { format: 'elf', arch, machine }
+  }
   return undefined
+}
+
+const FORMAT_LABELS: Record<BinaryFormat, string> = {
+  'mach-o': '64-bit Mach-O',
+  pe: 'Windows PE',
+  elf: '64-bit ELF',
+}
+
+/** The executable format a target platform runs. */
+function formatFor(platform: string): BinaryFormat {
+  if (platform === 'win32') return 'pe'
+  if (platform === 'linux') return 'elf'
+  return 'mach-o'
 }
 
 function hex(n: number): string {
@@ -125,14 +156,15 @@ export function checkPackagedGo2rtc(
   }
 
   if (binarySha256 !== undefined) {
-    const wantFormat: BinaryFormat = platform === 'win32' ? 'pe' : 'mach-o'
+    const wantFormat = formatFor(platform)
     const found = header === undefined ? undefined : detectBinaryArch(header)
     if (!found) {
-      problems.push(
-        `the go2rtc binary is not a ${wantFormat === 'pe' ? 'Windows PE' : '64-bit Mach-O'} file`,
-      )
+      problems.push(`the go2rtc binary is not a ${FORMAT_LABELS[wantFormat]} file`)
     } else if (found.format !== wantFormat) {
-      problems.push(`the go2rtc binary is a ${found.format} file, but ${id} needs ${wantFormat}`)
+      problems.push(
+        `the go2rtc binary is a ${FORMAT_LABELS[found.format]} file, but ${id} needs a ` +
+          `${FORMAT_LABELS[wantFormat]} file`,
+      )
     } else if (found.arch !== arch) {
       const got = found.arch ?? `unknown CPU ${hex(found.machine)}`
       problems.push(`the go2rtc binary is built for ${got}, but the target is ${arch}`)

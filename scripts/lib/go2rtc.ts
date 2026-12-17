@@ -9,14 +9,16 @@ export const RELEASE_BASE_URL = 'https://github.com/AlexxIT/go2rtc/releases/down
 /** Per-target install marker, written last into resources/bin/<id>/. */
 export const MARKER_FILE = 'go2rtc.json'
 
-export type Go2rtcPlatform = 'darwin' | 'win32'
+export type Go2rtcPlatform = 'darwin' | 'win32' | 'linux'
 export type Go2rtcArch = 'arm64' | 'x64'
 
 export interface Go2rtcTarget {
   platform: Go2rtcPlatform
   arch: Go2rtcArch
+  /** Release asset name: a `.zip` archive, or a bare binary (go2rtc's Linux builds). */
   asset: string
   sha256: string
+  /** The binary's entry name inside a `.zip` asset; for a bare-binary asset, the asset name itself. */
   binary: string
 }
 
@@ -39,9 +41,11 @@ export interface InstallMarker {
 
 export type SkipDecision = { skip: true } | { skip: false; reason: string }
 
-const PLATFORMS: ReadonlySet<string> = new Set<Go2rtcPlatform>(['darwin', 'win32'])
+const PLATFORMS: ReadonlySet<string> = new Set<Go2rtcPlatform>(['darwin', 'win32', 'linux'])
 const ARCHES: ReadonlySet<string> = new Set<Go2rtcArch>(['arm64', 'x64'])
 const SHA256_RE = /^[0-9a-f]{64}$/
+/** A plain release asset file name: letters, digits, `_`, `.` and `-`, not starting with `.` or `-`. */
+const ASSET_RE = /^\w[\w.-]*$/
 
 function isPlatform(value: unknown): value is Go2rtcPlatform {
   return typeof value === 'string' && PLATFORMS.has(value)
@@ -64,7 +68,7 @@ export function targetId(platform: string, arch: string): string {
 export function hostTargetId(platform: string, arch: string): string {
   if (!isPlatform(platform) || !isArch(arch)) {
     throw new Error(
-      `Unsupported host ${platform}/${arch}. Supported: darwin|win32 on arm64|x64. ` +
+      `Unsupported host ${platform}/${arch}. Supported: darwin|win32|linux on arm64|x64. ` +
         'Use --target or --all to fetch binaries for another platform.',
     )
   }
@@ -92,7 +96,7 @@ export function validateManifest(manifest: unknown): Go2rtcManifest {
     }
     if (seen.has(id)) throw new Error(`go2rtc manifest: duplicate target ${id}`)
     seen.add(id)
-    if (typeof asset !== 'string' || !/^[\w.-]+\.zip$/.test(asset)) {
+    if (typeof asset !== 'string' || !ASSET_RE.test(asset)) {
       throw new Error(`go2rtc manifest: invalid asset for ${id}`)
     }
     if (typeof sha256 !== 'string' || !SHA256_RE.test(sha256)) {
@@ -101,9 +105,18 @@ export function validateManifest(manifest: unknown): Go2rtcManifest {
     if (typeof binary !== 'string' || !isSafeEntryName(binary)) {
       throw new Error(`go2rtc manifest: invalid binary name for ${id}`)
     }
+    // A bare-binary asset has no entries to pick from: `binary` must name the asset itself.
+    if (!isArchiveAsset(asset) && binary !== asset) {
+      throw new Error(`go2rtc manifest: ${id} is a bare binary, so binary must equal its asset`)
+    }
     out.push({ platform, arch, asset, sha256, binary })
   }
   return { version, targets: out }
+}
+
+/** True when the asset is a `.zip` to extract the binary from; false when the download IS the binary. */
+export function isArchiveAsset(asset: string): boolean {
+  return asset.endsWith('.zip')
 }
 
 export function findTarget(manifest: Go2rtcManifest, id: string): Go2rtcTarget {

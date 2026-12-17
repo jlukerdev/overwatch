@@ -20,9 +20,12 @@
 // file. Main registers in go2rtc only URLs that came out of `read()`, so this is the gate that keeps
 // a command-running go2rtc scheme (`exec:` …) from ever becoming a source.
 //
-// CON-2 is absolute — "never written in plaintext and never logged" — so:
-//  - **no plaintext fallback.** If `isEncryptionAvailable()` is false, a write is refused with a
-//    clear error. A readable secrets.bin is never an acceptable substitute for a keystore.
+// CON-2 — "never written in plaintext and never logged" — so:
+//  - **no plaintext fallback here.** If `isEncryptionAvailable()` is false, a write is refused with
+//    a clear error. A readable secrets.bin is never an acceptable substitute for a keystore. The one
+//    exception is decided outside this store: on Linux with no keyring, main turns on Electron's
+//    built-in key before the store is used (user decision, F1.0.3-4; ./linuxKeystore.ts), which
+//    makes `isEncryptionAvailable()` true. macOS and Windows have no such fallback.
 //  - **no secret in any message, error or stack.** Errors thrown by the crypto port are swallowed
 //    and replaced with fixed text: `safeStorage` is not expected to put the plaintext in its
 //    message, but `JSON.parse` of a wrongly decrypted blob certainly does (Node quotes the input),

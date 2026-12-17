@@ -11,6 +11,7 @@ import type { ConnectionPhase, ConnectionStatus, EndpointStatus } from '../../sr
 import {
   focusExitControl,
   focusModeAlerts,
+  isFocusExitKey,
   focusModeApplies,
   isFocusModeKey,
   type FocusModeKey,
@@ -128,21 +129,64 @@ describe('focusModeAlerts (CON-5)', () => {
 })
 
 describe('the exit control (WIN-2)', () => {
-  it('leaves focus mode alone, with its F hint, while the window is not full screen', () => {
+  it('leaves focus mode alone, with its F key, while the window is not full screen', () => {
     expect(focusExitControl(false)).toEqual({
       text: 'Exit focus mode',
       name: 'Exit focus mode',
-      showsKey: true,
+      keyLabel: 'F',
+      keyShortcut: 'F',
       leavesFullScreen: false,
     })
   })
 
-  it('is one control that leaves full screen and focus mode, with no F hint, in full screen', () => {
+  it('is one control that leaves full screen and focus mode, with the Esc key, in full screen', () => {
     expect(focusExitControl(true)).toEqual({
       text: 'Exit full screen',
       name: 'Exit full screen and focus mode',
-      showsKey: false,
+      keyLabel: 'Esc',
+      keyShortcut: 'Escape',
       leavesFullScreen: true,
     })
+  })
+})
+
+describe('isFocusExitKey (WIN-2)', () => {
+  const BOTH = { focusMode: true, fullScreen: true, modalOpen: false }
+
+  it('is a plain Esc while focus mode and full screen are both on', () => {
+    expect(isFocusExitKey(key('Escape'), BODY, BOTH)).toBe(true)
+    expect(isFocusExitKey(key('Escape'), null, BOTH)).toBe(true)
+  })
+
+  it('is nothing with only one of them on: Esc never ends focus mode alone', () => {
+    expect(isFocusExitKey(key('Escape'), BODY, { ...BOTH, fullScreen: false })).toBe(false)
+    expect(isFocusExitKey(key('Escape'), BODY, { ...BOTH, focusMode: false })).toBe(false)
+    expect(
+      isFocusExitKey(key('Escape'), BODY, { ...BOTH, focusMode: false, fullScreen: false }),
+    ).toBe(false)
+  })
+
+  it('leaves an Esc something else used alone: fill, or a modal dialog', () => {
+    expect(isFocusExitKey(key('Escape', { defaultPrevented: true }), BODY, BOTH)).toBe(false)
+    expect(isFocusExitKey(key('Escape'), BODY, { ...BOTH, modalOpen: true })).toBe(false)
+  })
+
+  it('ignores auto-repeat, every modifier and other keys', () => {
+    expect(isFocusExitKey(key('Escape', { repeat: true }), BODY, BOTH)).toBe(false)
+    for (const modifier of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey'] as const) {
+      expect(isFocusExitKey(key('Escape', { [modifier]: true }), BODY, BOTH), modifier).toBe(false)
+    }
+    for (const other of ['f', 'Esc', 'Enter', ' ']) {
+      expect(isFocusExitKey(key(other), BODY, BOTH)).toBe(false)
+    }
+  })
+
+  it('never fires while typing', () => {
+    for (const tagName of ['INPUT', 'TEXTAREA', 'SELECT']) {
+      expect(isFocusExitKey(key('Escape'), { tagName, isContentEditable: false }, BOTH)).toBe(false)
+    }
+    expect(isFocusExitKey(key('Escape'), { tagName: 'DIV', isContentEditable: true }, BOTH)).toBe(
+      false,
+    )
   })
 })

@@ -24,9 +24,10 @@
 //
 // Layout (P3.8: each action sits by what it acts on; UX polish 2026-11-17: the canvas is the hero).
 // On the left, the list of Views (reorder on each row) with a footer pinned under it: the app-wide
-// "Launch in full screen" checkbox (WIN-3), New View, and Make default / Duplicate / Delete for the
-// View being edited. Make default (VIEW-9) is a toggle that reads "Default" (`aria-pressed`) on the
-// default View, and the default View carries a star in the list. The checkbox and Make default act
+// "Launch in full screen" checkbox (WIN-3), New View, and Duplicate / Delete for the View being
+// edited. Make default (VIEW-9) sits on its own row in the header, under the name: a toggle that
+// reads "Default" (`aria-pressed`) on the default View, and the default View carries a star in the
+// list. The checkbox and Make default act
 // at once, like Duplicate, not with the draft's Save. In the middle, only what the canvas needs around
 // it: a compact header (the name, the Grid controls — Layout, Columns, Rows — and Close at the far
 // right), the canvas, and the save bar under it — the draft's state ("Unsaved changes" / "All
@@ -669,7 +670,7 @@ function DraftEditor({
             </li>
           ))}
         </ol>
-        {/* Pinned under the list: the launch setting, making a View, and the three that act on the
+        {/* Pinned under the list: the launch setting, making a View, and the two that act on the
             one being edited. */}
         <div className="viewEditor__listFooter">
           {/* WIN-3: app-wide, written at once; read at the next launch. */}
@@ -704,24 +705,6 @@ function DraftEditor({
           <p className="viewEditor__listCaption" title={saved.name}>
             This View: <span className="viewEditor__listCaptionName">{saved.name}</span>
           </p>
-          {/* VIEW-9: a toggle. On the default View it reads "Default" and a press clears it. */}
-          <button
-            type="button"
-            className="button viewEditor__defaultButton"
-            aria-pressed={isDefault}
-            disabled={pending}
-            title={
-              isDefault
-                ? `"${saved.name}" opens at every launch. Press to stop.`
-                : `Open "${saved.name}" at every launch`
-            }
-            onClick={() => {
-              run(viewsActions.setDefaultView(defaultAfterToggle(defaultViewId, saved.id)))
-            }}
-          >
-            <StarIcon />
-            {isDefault ? 'Default' : 'Make default'}
-          </button>
           <div className="viewEditor__listFooterRow">
             <button
               type="button"
@@ -778,6 +761,27 @@ function DraftEditor({
             <XIcon />
             Close
           </button>
+          {/* VIEW-9: a row of its own under the name, since it acts on the View being edited. */}
+          <div className="viewEditor__defaultRow">
+            {/* VIEW-9: a toggle. On the default View it reads "Default" and a press clears it. */}
+            <button
+              type="button"
+              className="button button--sm viewEditor__defaultButton"
+              aria-pressed={isDefault}
+              disabled={pending}
+              title={
+                isDefault
+                  ? `"${saved.name}" opens at every launch. Press to stop.`
+                  : `Open "${saved.name}" at every launch`
+              }
+              onClick={() => {
+                run(viewsActions.setDefaultView(defaultAfterToggle(defaultViewId, saved.id)))
+              }}
+            >
+              <StarIcon />
+              {isDefault ? 'Default' : 'Make default'}
+            </button>
+          </div>
         </header>
 
         <div className="viewEditor__canvasBox">

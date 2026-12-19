@@ -133,6 +133,11 @@
   margin-left: auto;
 }
 
+/* WIN-3's checkbox is app-wide, not about the Views below it: set apart from New View. */
+.viewEditor__listFooter > .viewEditor__checkRow {
+  margin-bottom: 0.5rem;
+}
+
 /* --- main column ------------------------------------------------------------------------------- */
 
 .viewEditor__main {
@@ -162,6 +167,12 @@
   flex-direction: column;
   gap: 0.25rem;
   min-width: 10rem;
+}
+
+/* VIEW-9: Make default, on a row of its own under the name (a full-width item wraps). */
+.viewEditor__defaultRow {
+  display: flex;
+  flex-basis: 100%;
 }
 
 .viewEditor__nameField .field__label {

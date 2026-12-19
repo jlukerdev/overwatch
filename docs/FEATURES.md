@@ -12,7 +12,7 @@ v1.0.0 and v1.0.1 were built from [DEV_PLAN.md](DEV_PLAN.md), which is now a **f
 | 1.0.1 | Released | [DEV_PLAN.md](DEV_PLAN.md) Phase 7, P7.1 (legacy) | Window size and position remembered (WIN-1), collapsible Display / Quality groups in the View editor (VIEW-3), separate dev data folder (BRAND-5) |
 | 1.0.2 | Released | [versions/v1.0.2.md](versions/v1.0.2.md) | RTSP stream mode (run without a UniFi console, Streams screen for RTSP feeds); Settings bars at the top of screens; View editor cell actions in the Cell pane; smooth fill zoom on Windows (ZOOM-3); brochure and user guide cover RTSP mode |
 | 1.0.3 | Released | [versions/v1.0.3.md](versions/v1.0.3.md) | Raspberry Pi OS (arm64) package; window reopens maximized or full screen and in focus mode, full screen button in the header |
-| 1.1.0 | In progress | [versions/v1.1.0.md](versions/v1.1.0.md) | Full screen button also turns on focus mode; default View opened at launch; launch in full screen (View editor checkbox or `--fullscreen`) |
+| 1.1.0 | Released | [versions/v1.1.0.md](versions/v1.1.0.md) | Full screen button also turns on focus mode; default View opened at launch; launch in full screen (View editor checkbox or `--fullscreen`) |
 
 Status values: **Planning** (scope being decided) → **In progress** (scope agreed, features being built) → **Released** (`package.json` at that version, installers built, release check passed).
 

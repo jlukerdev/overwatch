@@ -25,18 +25,28 @@
 // same elements in both states. The choice is remembered per machine (`switcherPrefs.ts`,
 // localStorage), not in the config.
 //
+// **The default View** (VIEW-9) has a small star after its name, and " (default)" in its accessible
+// name and tooltip (`viewItemName`). On the rail there is no room for the star: the name and
+// tooltip say it.
+//
 // **Focus mode** (./focusMode). The head's other button asks the Live screen to hide the header
 // and this switcher. The screen then passes `hidden`: the component stays mounted and draws
 // nothing, so the `1`–`9` shortcuts keep working without a sidebar to click.
 import { useCallback, useEffect, useRef, useState, type JSX, type Ref } from 'react'
 import type { View } from '@shared/models'
-import { selectionNeedsStore, useLastViewId, viewsActions } from '../../state/viewsStore'
-import { ExpandIcon, PencilIcon, PlusIcon, SidebarIcon } from '../../ui/icons'
+import {
+  selectionNeedsStore,
+  useDefaultViewId,
+  useLastViewId,
+  viewsActions,
+} from '../../state/viewsStore'
+import { ExpandIcon, PencilIcon, PlusIcon, SidebarIcon, StarIcon } from '../../ui/icons'
 import { StatusLine } from '../../ui/StatusLine'
 import { nextViewName } from '../viewEditor/viewEditorHelpers'
 import {
   readSwitcherCollapsed,
   switcherStorage,
+  viewItemName,
   viewItemTitle,
   viewShortcutKey,
   writeSwitcherCollapsed,
@@ -72,6 +82,7 @@ export function ViewSwitcher({
   // choosing it must still be written (`selectionNeedsStore`). Only the skip reads it; which button
   // is marked still comes from `activeViewId`.
   const lastViewId = useLastViewId()
+  const defaultViewId = useDefaultViewId()
 
   const select = useCallback(
     (id: string): void => {
@@ -135,6 +146,8 @@ export function ViewSwitcher({
         {views.length === 0 && !collapsed ? <p className="viewSwitcher__empty">No Views</p> : null}
         {views.map((view, index) => {
           const key = viewShortcutKey(index)
+          const isDefault = view.id === defaultViewId
+          const name = viewItemName(view.name, isDefault)
           return (
             <button
               key={view.id}
@@ -143,9 +156,10 @@ export function ViewSwitcher({
               data-view-id={view.id}
               aria-pressed={view.id === activeViewId}
               aria-keyshortcuts={key ?? undefined}
-              // Collapsed, the name is not drawn, so it is the label; expanded, it is the content.
-              aria-label={collapsed ? view.name : undefined}
-              title={viewItemTitle(view.name, index)}
+              // Collapsed, the name is not drawn, so it is the label; expanded, it is the content,
+              // unless the View is the default, whose star is decorative (VIEW-9).
+              aria-label={collapsed || isDefault ? name : undefined}
+              title={viewItemTitle(name, index)}
               onClick={() => {
                 select(view.id)
               }}
@@ -154,6 +168,7 @@ export function ViewSwitcher({
                 {key ?? (collapsed ? '•' : '')}
               </span>
               {collapsed ? null : <span className="viewSwitcher__name">{view.name}</span>}
+              {collapsed || !isDefault ? null : <StarIcon className="viewSwitcher__default" />}
             </button>
           )
         })}

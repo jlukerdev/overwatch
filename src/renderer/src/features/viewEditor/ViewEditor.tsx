@@ -23,8 +23,11 @@
 //    first View meanwhile.
 //
 // Layout (P3.8: each action sits by what it acts on; UX polish 2026-11-17: the canvas is the hero).
-// On the left, the list of Views (reorder on each row) with a footer pinned under it: New View, and
-// Duplicate / Delete for the View being edited. In the middle, only what the canvas needs around
+// On the left, the list of Views (reorder on each row) with a footer pinned under it: the app-wide
+// "Launch in full screen" checkbox (WIN-3), New View, and Make default / Duplicate / Delete for the
+// View being edited. Make default (VIEW-9) is a toggle that reads "Default" (`aria-pressed`) on the
+// default View, and the default View carries a star in the list. The checkbox and Make default act
+// at once, like Duplicate, not with the draft's Save. In the middle, only what the canvas needs around
 // it: a compact header (the name, the Grid controls — Layout, Columns, Rows — and Close at the far
 // right), the canvas, and the save bar under it — the draft's state ("Unsaved changes" / "All
 // changes saved") with Discard and Save, and beside the state the last error or, failing that, the
@@ -61,7 +64,9 @@ import {
 } from '../../state/thumbnailsStore'
 import { LEAVE_PROMPT, setUnsaved } from '../../state/unsavedGuard'
 import {
+  defaultAfterToggle,
   neighbourAfterDelete,
+  useDefaultViewId,
   useViews,
   viewsActions,
   type ViewResult,
@@ -74,6 +79,7 @@ import {
   CopyIcon,
   GridIcon,
   PlusIcon,
+  StarIcon,
   TrashIcon,
   UndoIcon,
   XIcon,
@@ -82,6 +88,7 @@ import { setCellQuality } from '../quality/qualityChoice'
 import { CameraPalette } from './CameraPalette'
 import { CellActions } from './CellActions'
 import { CellInspector } from './CellInspector'
+import { viewItemName } from '../viewSwitcher/switcherPrefs'
 import { isTextEntryTarget, keyEventTarget } from '../viewSwitcher/viewShortcut'
 import { StatusLine } from '../../ui/StatusLine'
 import { EditorCanvas } from './EditorCanvas'
@@ -361,6 +368,12 @@ function DraftEditor({
   const draft = synced.draft
   const dirty = useMemo(() => isDraftDirty(saved, draft), [saved, draft])
   const choices = useMemo(() => cameraChoices(cameras), [cameras])
+  // VIEW-9 / WIN-3: the list footer's two settings, as stored.
+  const defaultViewId = useDefaultViewId()
+  const isDefault = defaultViewId === saved.id
+  const launchFullScreen = useAppStore((s) => s.settings?.ui.launchFullScreen ?? false)
+  const setLaunchFullScreen = useAppStore((s) => s.setLaunchFullScreen)
+  const launchFullScreenId = useId()
   // QUAL-1's defaults, for the inspector's "View default (X)". `undefined` before settings load.
   const streams = useAppStore((s) => s.settings?.streams)
 
@@ -608,12 +621,26 @@ function DraftEditor({
                 type="button"
                 className="sideItem viewEditor__listItem"
                 aria-pressed={view.id === saved.id}
-                title={view.name}
+                // VIEW-9: the default View's star is decorative, so its name says it.
+                aria-label={
+                  view.id === defaultViewId
+                    ? viewItemName(
+                        view.id === saved.id && dirty ? `${draft.name} •` : view.name,
+                        true,
+                      )
+                    : undefined
+                }
+                title={viewItemName(view.name, view.id === defaultViewId)}
                 onClick={() => {
                   openOther(view.id)
                 }}
               >
-                {view.id === saved.id && dirty ? `${draft.name} •` : view.name}
+                <span className="viewEditor__listItemName">
+                  {view.id === saved.id && dirty ? `${draft.name} •` : view.name}
+                </span>
+                {view.id === defaultViewId ? (
+                  <StarIcon className="viewEditor__listItemDefault" />
+                ) : null}
               </button>
               <button
                 type="button"
@@ -642,8 +669,25 @@ function DraftEditor({
             </li>
           ))}
         </ol>
-        {/* Pinned under the list: making a View, and the two that act on the one being edited. */}
+        {/* Pinned under the list: the launch setting, making a View, and the three that act on the
+            one being edited. */}
         <div className="viewEditor__listFooter">
+          {/* WIN-3: app-wide, written at once; read at the next launch. */}
+          <div
+            className="viewEditor__checkRow"
+            title="Open OverWatch full screen, in focus mode, every time it starts."
+          >
+            <input
+              id={launchFullScreenId}
+              type="checkbox"
+              checked={launchFullScreen}
+              disabled={pending}
+              onChange={(event) => {
+                run(setLaunchFullScreen(event.target.checked))
+              }}
+            />
+            <label htmlFor={launchFullScreenId}>Launch in full screen</label>
+          </div>
           <button
             type="button"
             className="button button--primary"
@@ -660,6 +704,24 @@ function DraftEditor({
           <p className="viewEditor__listCaption" title={saved.name}>
             This View: <span className="viewEditor__listCaptionName">{saved.name}</span>
           </p>
+          {/* VIEW-9: a toggle. On the default View it reads "Default" and a press clears it. */}
+          <button
+            type="button"
+            className="button viewEditor__defaultButton"
+            aria-pressed={isDefault}
+            disabled={pending}
+            title={
+              isDefault
+                ? `"${saved.name}" opens at every launch. Press to stop.`
+                : `Open "${saved.name}" at every launch`
+            }
+            onClick={() => {
+              run(viewsActions.setDefaultView(defaultAfterToggle(defaultViewId, saved.id)))
+            }}
+          >
+            <StarIcon />
+            {isDefault ? 'Default' : 'Make default'}
+          </button>
           <div className="viewEditor__listFooterRow">
             <button
               type="button"

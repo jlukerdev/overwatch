@@ -53,6 +53,31 @@ export function focusModeApplies(requested: boolean, onLive: boolean, editing: b
   return requested && onLive && !editing
 }
 
+/** What a press of the header's full-screen button does (WIN-2, VIEW-4). */
+export interface FullScreenButtonPress {
+  /** The full-screen state to ask main for. */
+  readonly fullScreen: boolean
+  /** Whether the press also requests focus mode. */
+  readonly requestFocus: boolean
+}
+
+/**
+ * The header's full-screen button (WIN-2): entering full screen also turns on focus mode, so one
+ * press gives the wall the whole screen — but only where focus mode can apply (Live, the editor
+ * closed). Pressed anywhere else it is full screen alone: a request made there would be stored and
+ * spring on later, when the user goes to Live. Leaving (the button reads "Exit full screen") is
+ * full screen alone. Only this button does both; View → Toggle Full Screen and the OS's own
+ * control change full screen alone.
+ */
+export function fullScreenButtonPress(
+  fullScreen: boolean,
+  onLive: boolean,
+  editing: boolean,
+): FullScreenButtonPress {
+  if (fullScreen) return { fullScreen: false, requestFocus: false }
+  return { fullScreen: true, requestFocus: onLive && !editing }
+}
+
 /**
  * The endpoints focus mode must keep on screen (CON-5): every one that is not `connected`, Protect
  * first. Access is left out while it is off. `null` (no status yet) shows nothing, as the header does,

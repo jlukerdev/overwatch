@@ -696,6 +696,10 @@ function payloadFor(channel: string): unknown {
       return { views: [], lastViewId: null, mode: 'protect' }
     case IPC.setLastView.channel:
       return { viewId: null, mode: 'protect' }
+    case IPC.setDefaultView.channel:
+      return { defaultViewId: null, mode: 'protect' }
+    case IPC.setLaunchFullScreen.channel:
+      return { launchFullScreen: true }
     case IPC.setMode.channel:
       return { mode: 'rtsp' }
     case IPC.setDoorLinks.channel:
@@ -1272,6 +1276,110 @@ describe('setViews / setLastView (P3.1, VIEW-3/4/6)', () => {
     h.config.update.mockRejectedValueOnce(new Error('disk full'))
     const result = await h.call(IPC.setLastView, { viewId: null, mode: 'protect' })
     expect(result.ok).toBe(false)
+  })
+})
+
+describe('setDefaultView (VIEW-9)', () => {
+  async function twoViews(p: Harness = h): Promise<void> {
+    await p.call(IPC.setViews, {
+      views: [testView('v1'), testView('v2')],
+      lastViewId: 'v1',
+      mode: 'protect',
+    })
+    p.config.update.mockClear()
+  }
+
+  it('stores the default and answers with it, leaving the Views and last View alone', async () => {
+    await twoViews()
+    const result = await h.call<AppState>(IPC.setDefaultView, {
+      defaultViewId: 'v2',
+      mode: 'protect',
+    })
+    expect(result.ok && result.value.settings.defaultViewId).toBe('v2')
+    expect(h.config.update).toHaveBeenCalledTimes(1)
+    expect(h.disk).toMatchObject({ defaultViewId: 'v2', lastViewId: 'v1' })
+    expect(h.disk.views.map((v) => v.id)).toEqual(['v1', 'v2'])
+    expect(h.services.current.defaultViewId).toBe('v2')
+  })
+
+  it('clears the default with null', async () => {
+    await twoViews()
+    await h.call(IPC.setDefaultView, { defaultViewId: 'v2', mode: 'protect' })
+    const result = await h.call<AppState>(IPC.setDefaultView, {
+      defaultViewId: null,
+      mode: 'protect',
+    })
+    expect(result.ok && result.value.settings.defaultViewId).toBeNull()
+    expect(h.disk.defaultViewId).toBeNull()
+  })
+
+  it('refuses a View that is not stored, writing nothing', async () => {
+    await twoViews()
+    const result = await h.call(IPC.setDefaultView, { defaultViewId: 'gone', mode: 'protect' })
+    expect(failure(result).kind).toBe('not-found')
+    expect(h.config.update).not.toHaveBeenCalled()
+  })
+
+  it('refuses a default picked from the other mode`s list', async () => {
+    await twoViews()
+    const result = await h.call(IPC.setDefaultView, { defaultViewId: 'v1', mode: 'rtsp' })
+    expect(result.ok).toBe(false)
+    expect(h.config.update).not.toHaveBeenCalled()
+  })
+
+  it('clears the default in the same write when setViews deletes it', async () => {
+    await twoViews()
+    await h.call(IPC.setDefaultView, { defaultViewId: 'v2', mode: 'protect' })
+    h.config.update.mockClear()
+    const result = await h.call<AppState>(IPC.setViews, {
+      views: [testView('v1')],
+      lastViewId: 'v1',
+      mode: 'protect',
+    })
+    expect(result.ok && result.value.settings.defaultViewId).toBeNull()
+    expect(h.config.update).toHaveBeenCalledTimes(1)
+    expect(h.disk.defaultViewId).toBeNull()
+    expect(h.services.current.defaultViewId).toBeNull()
+  })
+
+  it('keeps the default through a setViews that still has it', async () => {
+    await twoViews()
+    await h.call(IPC.setDefaultView, { defaultViewId: 'v2', mode: 'protect' })
+    await h.call(IPC.setViews, {
+      views: [testView('v2'), testView('v1')],
+      lastViewId: 'v1',
+      mode: 'protect',
+    })
+    expect(h.disk.defaultViewId).toBe('v2')
+    expect(h.services.current.defaultViewId).toBe('v2')
+  })
+
+  it('is refused like the other View writes during a perf run', async () => {
+    const p = setup({ viewWritesBlocked: () => 'Views cannot be changed during a perf run.' })
+    const result = await p.call(IPC.setDefaultView, { defaultViewId: null, mode: 'protect' })
+    expect(failure(result).kind).toBe('bad-request')
+    expect(p.config.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('setLaunchFullScreen (WIN-3)', () => {
+  it('stores ui.launchFullScreen, keeping the rest of the ui block, and answers with it', async () => {
+    const result = await h.call<AppState>(IPC.setLaunchFullScreen, { launchFullScreen: true })
+    expect(result.ok && result.value.settings.ui).toEqual({
+      overlayAutoHideSec: 3,
+      launchFullScreen: true,
+    })
+    expect(h.config.update).toHaveBeenCalledTimes(1)
+    expect(h.disk.ui).toEqual({ overlayAutoHideSec: 3, launchFullScreen: true })
+    expect(h.services.current.ui.launchFullScreen).toBe(true)
+    await h.call(IPC.setLaunchFullScreen, { launchFullScreen: false })
+    expect(h.disk.ui.launchFullScreen).toBe(false)
+  })
+
+  it('refuses a value that is not a boolean, writing nothing', async () => {
+    const result = await h.call(IPC.setLaunchFullScreen, { launchFullScreen: 'yes' })
+    expect(failure(result).kind).toBe('invalid-request')
+    expect(h.config.update).not.toHaveBeenCalled()
   })
 })
 

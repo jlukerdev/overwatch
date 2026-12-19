@@ -157,8 +157,8 @@ export interface IpcRouterDeps {
    */
   readonly settingsView?: (settings: Settings) => Settings
   /**
-   * A reason View writes (`setViews`, `setLastView`) are refused right now, or `null` to allow
-   * them. The perf harness sets it while its in-memory perf View is shown: the renderer then sees
+   * A reason View writes (`setViews`, `setLastView`, `setDefaultView`) are refused right now, or
+   * `null` to allow them. The perf harness sets it while its in-memory perf View is shown: the renderer then sees
    * only `[perf]`, so any View mutation it sends would persist that list over the user's Views.
    * Refused before anything is written. Absent in normal runs.
    */
@@ -556,6 +556,38 @@ export function createIpcRouter(deps: IpcRouterDeps): ReadonlyMap<string, IpcHan
     return state(ready)
   })
 
+  on(IPC.setDefaultView, async (input, ready) => {
+    // VIEW-9. A View write like `setLastView`, so the perf run's block covers it too: the renderer
+    // is shown only `[perf]` then, and its id must not be stored as the user's default.
+    const refused = viewWriteRefusal()
+    if (refused) return refused
+    const { defaultViewId, mode } = input
+    // MODE-4, as for `setLastView`; `saveFields` checks again inside the write.
+    if (mode !== ready.services.current.mode) throw new AppModeError(MODE_SWITCHED_MESSAGE)
+    const { views } = activeViews(ready.services.current)
+    if (defaultViewId !== null && !views.some((view) => view.id === defaultViewId)) {
+      // A stale id on the renderer's side: tolerated on load, never written (as for `setLastView`).
+      return ipcFail('not-found', 'That View no longer exists.')
+    }
+    await saveFields(ready, {}, { mode, patch: { defaultViewId } })
+    return state(ready)
+  })
+
+  on(IPC.setLaunchFullScreen, async (input, ready) => {
+    // WIN-3. Read at the next launch only (src/main/index.ts), so nothing else changes now. Not
+    // blocked during a perf run: the setting is the user's own value, which nothing in the run
+    // shows the renderer differently, and a perf run ignores it at launch (SPEC §5.4).
+    const saved = await ready.services.config.update((latest) => ({
+      ...latest,
+      ui: { ...latest.ui, launchFullScreen: input.launchFullScreen },
+    }))
+    ready.services.current = {
+      ...ready.services.current,
+      ui: { ...ready.services.current.ui, launchFullScreen: saved.ui.launchFullScreen },
+    }
+    return state(ready)
+  })
+
   on(IPC.setStreams, async (input, ready) => {
     const refused = writeRefusal(deps.streamsWritesBlocked)
     if (refused) return refused
@@ -896,9 +928,9 @@ export function createIpcRouter(deps: IpcRouterDeps): ReadonlyMap<string, IpcHan
 }
 
 /**
- * VIEW-6, QUAL-1, DOOR-2, DOOR-6, MODE-1/4: persists settings fields (the stream quality defaults,
- * the door links, the Access read intervals, the app mode, and one mode's View list and active
- * View), then makes them the live config.
+ * VIEW-6, VIEW-9, QUAL-1, DOOR-2, DOOR-6, MODE-1/4: persists settings fields (the stream quality
+ * defaults, the door links, the Access read intervals, the app mode, and one mode's View list,
+ * active View and default View), then makes them the live config.
  *
  * Both halves touch only the fields being saved. On disk, `config.update` applies them to the latest
  * stored config inside the store's write queue, so a console or pin write queued ahead of this one
@@ -946,10 +978,15 @@ async function saveFields(
     return
   }
   // The saved values of the fields written, from the slot written, onto the same slot in memory.
+  // A `views` write may also have cleared the default (VIEW-9, `withViewsOf`), so the default is
+  // taken whenever either was written.
   const written = viewsOf(saved, views.mode)
   services.current = withViewsOf(merged, views.mode, {
     ...('views' in views.patch ? { views: written.views } : {}),
     ...('lastViewId' in views.patch ? { lastViewId: written.lastViewId } : {}),
+    ...('views' in views.patch || 'defaultViewId' in views.patch
+      ? { defaultViewId: written.defaultViewId }
+      : {}),
   })
 }
 

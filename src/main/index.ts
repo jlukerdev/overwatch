@@ -16,7 +16,13 @@ import {
   session,
   shell,
 } from 'electron'
-import { IPC_EVENTS, PERF_RUN_QUERY_PARAM, type Recover, type RecoverReason } from '@shared/ipc'
+import {
+  IPC_EVENTS,
+  LAUNCH_FOCUS_QUERY_PARAM,
+  PERF_RUN_QUERY_PARAM,
+  type Recover,
+  type RecoverReason,
+} from '@shared/ipc'
 import type { View } from '@shared/models'
 import { STREAM_RUNTIME_DOWN, type StreamRuntime } from '@shared/streams'
 import { buildAppMenuTemplate } from './appMenu'
@@ -26,6 +32,7 @@ import { createAccessClient, type AccessClient } from './access/client'
 import type { DoorNotificationHandlers, DoorNotificationsHandle } from './access/doorStateMonitor'
 import { accessNotificationsUrl, createAccessNotifications } from './access/notifications'
 import { createUnlockLog } from './access/unlockLog'
+import { withDefaultViewsApplied } from './config/modeViews'
 import { createConfigStore, type ConfigStore } from './config/store'
 import { type Config } from './config/schema'
 import { createConnectionManager, type ConnectionManager } from './connection'
@@ -33,6 +40,7 @@ import { accessEndpoint, protectEndpoint } from './console/endpoints'
 import { createIpcRouter, registerIpcHandlers } from './ipc/handlers'
 import { basicHeaderSecrets } from './log/redact'
 import { createAppLogger, teeConsole } from './logger'
+import { FULL_SCREEN_SWITCH, launchFullScreenApplies } from './launchFullScreen'
 import { isAppUrl } from './navigation'
 import { createRateLimiter, type RateLimiter } from './net/rateLimiter'
 import { startPerfRun } from './perf/perfMode'
@@ -182,6 +190,13 @@ const perfConfig = perfEnv.kind === 'on' ? perfEnv.config : null
 let perfView: View | null = null
 
 let mainWindow: BrowserWindow | null = null
+
+/** WIN-3: `--fullscreen` on this process's command line (src/main/launchFullScreen.ts). */
+const fullScreenSwitch = app.commandLine.hasSwitch(FULL_SCREEN_SWITCH)
+/** WIN-3: only the process's first window is a launch; set once `createWindow` has run. */
+let windowCreated = false
+/** Whether the launch path has finished starting the services (or failed to) and opened its window. */
+let launchSettled = false
 
 /**
  * The main-process services, created once at startup. The typed IPC handlers (P1.5) hand the
@@ -413,7 +428,16 @@ async function startServices(): Promise<void> {
   // The live config and the decrypted secrets. Everything below closes over these rather than
   // taking a copy, so editing the address or the key in Settings (P1.6) reaches the clients without
   // anything being rebuilt by hand.
-  let current = loaded.config
+  // VIEW-9: each mode opens on its default View, if it has one that exists. Once per process, here,
+  // before the renderer can read the state, so a page reload keeps the View the user switched to.
+  // Stored as the last View too, so clearing the default later reopens the View this session
+  // showed, not the one before it. A failed write only costs that; a perf run writes nothing.
+  let current = withDefaultViewsApplied(loaded.config)
+  if (current !== loaded.config && perfConfig === null) {
+    await config.update(withDefaultViewsApplied).catch((err: unknown) => {
+      console.error('[config] Could not store the default View as the last View:', err)
+    })
+  }
   const credentials: Secrets = {}
   // `current` as a property, for the helpers that replace it (the pin store's writer).
   const live = {
@@ -869,6 +893,17 @@ function createWindow(): void {
   // somewhere else.
   const saved = restoredWindowState()
   if (saved?.bounds != null) win.setBounds(saved.bounds)
+  // WIN-3: "Launch in full screen" or `--fullscreen` (src/main/launchFullScreen.ts). Full screen
+  // over the restored bounds and maximized flag, so leaving it goes back to the last normal size and
+  // place. The tracker below is still told what was *restored*, so the `enter-full-screen` this
+  // causes is saved like any other change of state.
+  const launchFull = launchFullScreenApplies({
+    setting: getServices()?.current.ui.launchFullScreen ?? false,
+    cliSwitch: fullScreenSwitch,
+    perfRun: perfConfig !== null,
+    firstWindow: !windowCreated,
+  })
+  windowCreated = true
   if (perfConfig === null) {
     const path = windowStatePath()
     trackWindowState({
@@ -894,7 +929,10 @@ function createWindow(): void {
   // screen once the window is visible: macOS native full screen animates from a window on screen
   // and ignores a hidden one. Both flags set: full screen over a maximized window, so leaving full
   // screen returns to maximized. One helper that runs once, for both paths that show the window.
-  const showRestored = createShowRestored(win, saved)
+  const showRestored = createShowRestored(
+    win,
+    launchFull ? { maximized: saved?.maximized ?? false, fullScreen: true } : saved,
+  )
   win.once('ready-to-show', showRestored)
   // WIN-2: the renderer's full-screen button follows the window, whoever changed it (the button,
   // View → Toggle Full Screen, the OS's own control), and hears the current state once per
@@ -980,11 +1018,18 @@ function createWindow(): void {
 
   // A perf run marks the URL (`PERF_RUN_QUERY_PARAM`), so the renderer never opens it in a focus
   // mode remembered from an ordinary session (VIEW-4): the harness clicks the header's "Live".
-  // A reload keeps the query.
-  const perfQuery = perfConfig === null ? null : { [PERF_RUN_QUERY_PARAM]: '1' }
+  // A reload keeps the query. WIN-3: a launch in full screen asks for focus mode the same way
+  // (`LAUNCH_FOCUS_QUERY_PARAM`); the renderer drops that one from its URL as it reads it, so it
+  // applies to the first load only. Never both: `launchFull` is false in a perf run.
+  const query =
+    perfConfig !== null
+      ? { [PERF_RUN_QUERY_PARAM]: '1' }
+      : launchFull
+        ? { [LAUNCH_FOCUS_QUERY_PARAM]: '1' }
+        : null
   const load = rendererDevUrl
-    ? win.loadURL(withQuery(rendererDevUrl, perfQuery))
-    : win.loadFile(rendererIndexPath, perfQuery === null ? {} : { query: perfQuery })
+    ? win.loadURL(withQuery(rendererDevUrl, query))
+    : win.loadFile(rendererIndexPath, query === null ? {} : { query })
   load.catch((err: unknown) => {
     console.error('Failed to load renderer:', err)
   })
@@ -1063,9 +1108,11 @@ if (!gotTheLock) {
   app.quit()
 } else {
   app.on('second-instance', () => {
-    // On macOS the app can stay alive with no window; open a fresh one.
+    // On macOS the app can stay alive with no window; open a fresh one. Not while the launch is
+    // still starting its services: that path opens the window itself once they are ready, so it is
+    // the launch window and reads "Launch in full screen" (WIN-3) from the loaded config.
     if (!mainWindow) {
-      if (app.isReady()) createWindow()
+      if (app.isReady() && launchSettled) createWindow()
       return
     }
     if (mainWindow.isMinimized()) mainWindow.restore()
@@ -1153,9 +1200,11 @@ if (!gotTheLock) {
               }),
         }),
       )
-      // A `second-instance` can arrive while the await above is pending and open the window first;
-      // creating another one here would orphan it (only the last is tracked as mainWindow).
+      // A `second-instance` during the await above waits for this (`launchSettled`), so the window
+      // is normally opened here; the check still stops a second one, which would be orphaned (only
+      // the last is tracked as mainWindow).
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
+      launchSettled = true
       if (perfConfig !== null) startPerf(perfConfig)
       // CON-4's launch exception: reconnect a console that worked last session, unless the user has
       // since cleared or replaced the key or moved the endpoint (the manager checks the flag, the

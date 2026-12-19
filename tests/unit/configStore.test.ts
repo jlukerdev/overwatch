@@ -179,7 +179,12 @@ describe('app mode and the RTSP block (MODE-1, RTSP-2)', () => {
     const result = await store().load()
     expect(result).toEqual({ source: 'file', config: configWithView(), migratedFrom: null })
     expect(result.config.mode).toBe('protect')
-    expect(result.config.rtsp).toEqual({ streams: [], views: [], lastViewId: null })
+    expect(result.config.rtsp).toEqual({
+      streams: [],
+      views: [],
+      lastViewId: null,
+      defaultViewId: null,
+    })
     expect(await entries()).toEqual([CONFIG_FILE_NAME])
   })
 
@@ -191,6 +196,7 @@ describe('app mode and the RTSP block (MODE-1, RTSP-2)', () => {
         streams: [{ id: STREAM_ID, name: 'Garden' }],
         views: [rtspView()],
         lastViewId: 'rv1',
+        defaultViewId: 'rv1',
       },
     }
     await store().save(saved)
@@ -257,7 +263,12 @@ describe('app mode and the RTSP block (MODE-1, RTSP-2)', () => {
     )
     const result = await store().load()
     expect(result.source).toBe('file')
-    expect(result.config.rtsp).toEqual({ streams: [], views: [], lastViewId: 'rv9' })
+    expect(result.config.rtsp).toEqual({
+      streams: [],
+      views: [],
+      lastViewId: 'rv9',
+      defaultViewId: null,
+    })
   })
 
   it('treats an invalid RTSP View like an invalid Protect View: the file is recovered (VIEW-6)', async () => {

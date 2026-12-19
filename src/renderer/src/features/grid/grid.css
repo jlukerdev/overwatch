@@ -222,6 +222,14 @@
   white-space: nowrap;
 }
 
+/* VIEW-9: the default View's star, after its name. Decorative: the button's name says "(default)". */
+.viewSwitcher__default {
+  align-self: center;
+  margin-left: auto;
+  color: var(--accent);
+  fill: currentColor;
+}
+
 /* New View / Edit View (P3.3), pinned to the bottom of the pane (P3.8), set off from the list. */
 .viewSwitcher__actions {
   display: flex;

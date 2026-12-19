@@ -197,6 +197,24 @@ export function selectLastViewId(state: Pick<AppStoreState, 'settings'>): string
   return state.settings?.lastViewId ?? null
 }
 
+/** VIEW-9: the stored `defaultViewId`, as is. `null` before the first load or with no default. */
+export function selectDefaultViewId(state: Pick<AppStoreState, 'settings'>): string | null {
+  return state.settings?.defaultViewId ?? null
+}
+
+/** React hook: the stored `defaultViewId` (see {@link selectDefaultViewId}). */
+export function useDefaultViewId(): string | null {
+  return useAppStore(selectDefaultViewId)
+}
+
+/**
+ * VIEW-9: what the View editor's default button sends for View `id`: `null` (clear) when `id` is
+ * the default already, `id` otherwise. The button is a toggle ("Make default" / "Default").
+ */
+export function defaultAfterToggle(defaultViewId: string | null, id: string): string | null {
+  return defaultViewId === id ? null : id
+}
+
 /** React hook: the stored `lastViewId` (see {@link selectLastViewId}). */
 export function useLastViewId(): string | null {
   return useAppStore(selectLastViewId)
@@ -365,6 +383,21 @@ export const viewsActions = {
       if (now === null) return ipcFail('not-ready', NOT_LOADED, { retryable: true })
       if (!now.views.some((view) => view.id === id)) return notFound(id)
       return useAppStore.getState().setLastView(id, now.mode)
+    })
+  },
+
+  /**
+   * VIEW-9: make View `id` the default, or clear the default with `null`. Sends only the id
+   * (`setDefaultView`) and acts at once, not with the editor's Save. Queued like the rest, so it is
+   * checked against the list as the mutations before it left it. Deleting the default View needs
+   * nothing from here: main clears the default in the same write (`withViewsOf`).
+   */
+  setDefaultView(id: string | null): ViewResult {
+    return enqueue(async () => {
+      const now = current()
+      if (now === null) return ipcFail('not-ready', NOT_LOADED, { retryable: true })
+      if (id !== null && !now.views.some((view) => view.id === id)) return notFound(id)
+      return useAppStore.getState().setDefaultView(id, now.mode)
     })
   },
 } as const

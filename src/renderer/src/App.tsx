@@ -39,8 +39,11 @@
 //
 // **Full screen** (WIN-2, features/window/useFullScreen.ts). An icon-only button just before the
 // Settings gear makes the window full screen or leaves it; it follows the window's real state, so
-// View → Toggle Full Screen and the OS's own control move it too. In focus mode, with no header,
-// Live's one exit control leaves both full screen and focus mode while the window is full screen.
+// View → Toggle Full Screen and the OS's own control move it too. Entering full screen with it on
+// Live, editor closed, also turns on focus mode (`fullScreenButtonPress`); leaving with it is full
+// screen alone. In focus mode, with no header, Live's one exit control leaves both full screen and
+// focus mode while the window is full screen. A launch in full screen (WIN-3: the setting or
+// `--fullscreen`) starts with focus mode requested, as if the button had been pressed.
 //
 // **The two modes** (MODE-3, ./navScreens). Everything above is Protect mode. In RTSP mode the nav
 // is **Streams** then **Live**: there are no Cameras or Doors screens and no connection badges (no
@@ -56,11 +59,12 @@ import { LiveScreen } from './features/grid/LiveScreen'
 import { SettingsPage } from './features/settings/SettingsPage'
 import { ConnectionBadge } from './features/status/ConnectionBadge'
 import { StreamsScreen } from './features/streams/StreamsScreen'
-import { focusModeApplies } from './features/viewSwitcher/focusMode'
+import { focusModeApplies, fullScreenButtonPress } from './features/viewSwitcher/focusMode'
 import {
   isPerfRun,
   pageSearch,
   readFocusRequested,
+  takeLaunchFocus,
   writeFocusRequested,
 } from './features/viewSwitcher/focusPrefs'
 import { switcherStorage } from './features/viewSwitcher/switcherPrefs'
@@ -110,9 +114,10 @@ export function App(): JSX.Element {
   // VIEW-4: a perf run neither reads nor writes the remembered focus mode (header).
   const [perfRun] = useState(() => isPerfRun(pageSearch()))
   // The user asked for focus mode; whether it applies right now is `focusMode` below. Starts from
-  // the stored request, and every change is stored (VIEW-4).
-  const [focusRequested, setFocusRequested] = useState(() =>
-    readFocusRequested(switcherStorage(), perfRun),
+  // the stored request, or on when main opened the window full screen at launch (WIN-3, first load
+  // only), and every change is stored (VIEW-4).
+  const [focusRequested, setFocusRequested] = useState(
+    () => takeLaunchFocus() || readFocusRequested(switcherStorage(), perfRun),
   )
   useEffect(() => {
     writeFocusRequested(switcherStorage(), perfRun, focusRequested)
@@ -256,7 +261,13 @@ export function App(): JSX.Element {
             title={fullScreen ? 'Exit full screen' : 'Full screen'}
             aria-pressed={fullScreen}
             onClick={() => {
-              setFullScreen(!fullScreen)
+              const press = fullScreenButtonPress(
+                fullScreen,
+                current === 'grid',
+                editingViewId !== null,
+              )
+              setFullScreen(press.fullScreen)
+              if (press.requestFocus) setFocusRequested(true)
             }}
           >
             {fullScreen ? <ExitFullScreenIcon /> : <FullScreenIcon />}

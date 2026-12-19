@@ -88,15 +88,17 @@ describe('defaultConfig', () => {
       doorLinks: {},
       views: [],
       lastViewId: null,
+      // VIEW-9: no default View, so the last View reopens (VIEW-6).
+      defaultViewId: null,
       // QUAL-1.
       streams: { defaultGridQuality: 'low', defaultFillQuality: 'high' },
-      // CELL-4.
-      ui: { overlayAutoHideSec: 3 },
+      // CELL-4; WIN-3: no launch in full screen.
+      ui: { overlayAutoHideSec: 3, launchFullScreen: false },
       // DOOR-6 (P5.6): P5.5's hard-coded intervals, plus the new details read.
       accessPolling: { withSocketSec: 5, withoutSocketSec: 2, unlockedSec: 1, detailsSec: 30 },
       // MODE-1: a first run is in Protect mode. RTSP-2: no streams and no RTSP Views yet.
       mode: 'protect',
-      rtsp: { streams: [], views: [], lastViewId: null },
+      rtsp: { streams: [], views: [], lastViewId: null, defaultViewId: null },
     })
   })
 
@@ -215,6 +217,30 @@ describe('ConfigSchema', () => {
     ).toBe(false)
   })
 
+  it('loads a file written before default Views and launch in full screen, with no version bump (VIEW-9, WIN-3)', () => {
+    expect(specExample).not.toHaveProperty('defaultViewId')
+    const loaded = ConfigSchema.parse(specExample)
+    expect(loaded.defaultViewId).toBeNull()
+    expect(loaded.rtsp.defaultViewId).toBeNull()
+    expect(loaded.ui.launchFullScreen).toBe(false)
+    expect(loaded.lastViewId).toBe('uuid')
+    const set = ConfigSchema.parse({
+      ...specExample,
+      defaultViewId: 'uuid',
+      ui: { overlayAutoHideSec: 3, launchFullScreen: true },
+      rtsp: { defaultViewId: 'r1' },
+    })
+    expect(set.defaultViewId).toBe('uuid')
+    expect(set.rtsp.defaultViewId).toBe('r1')
+    expect(set.ui.launchFullScreen).toBe(true)
+    // A default that names no View still loads (it is ignored at launch, like a dangling lastViewId).
+    expect(ConfigSchema.parse({ ...specExample, defaultViewId: 'gone' }).defaultViewId).toBe('gone')
+    expect(ConfigSchema.safeParse({ schemaVersion: 2, defaultViewId: '' }).success).toBe(false)
+    expect(
+      ConfigSchema.safeParse({ schemaVersion: 2, ui: { launchFullScreen: 'yes' } }).success,
+    ).toBe(false)
+  })
+
   it('validates doorLinks as a camera id -> door id map (DOOR-2)', () => {
     expect(ConfigSchema.parse({ schemaVersion: 2, doorLinks: { a: 'b' } }).doorLinks).toEqual({
       a: 'b',
@@ -329,6 +355,7 @@ describe('ConfigSchema', () => {
   it('keeps overlayAutoHideSec positive (CELL-4)', () => {
     expect(ConfigSchema.parse({ schemaVersion: 2, ui: { overlayAutoHideSec: 1.5 } }).ui).toEqual({
       overlayAutoHideSec: 1.5,
+      launchFullScreen: false,
     })
     for (const v of [0, -1, 'three']) {
       expect(

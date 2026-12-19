@@ -54,11 +54,12 @@ function appState(overrides: Partial<AppState> = {}): AppState {
       doorLinks: {},
       views: [],
       lastViewId: null,
+      defaultViewId: null,
       streams: { defaultGridQuality: 'low', defaultFillQuality: 'high' },
-      ui: { overlayAutoHideSec: 3 },
+      ui: { overlayAutoHideSec: 3, launchFullScreen: false },
       accessPolling: { withSocketSec: 5, withoutSocketSec: 2, unlockedSec: 1, detailsSec: 30 },
       mode: 'protect',
-      rtsp: { streams: [], views: [], lastViewId: null },
+      rtsp: { streams: [], views: [], lastViewId: null, defaultViewId: null },
     },
     keystoreAvailable: true,
     keystorePlainText: false,
@@ -139,6 +140,8 @@ function fakeBridge(overrides: Partial<ViewProtectApi> = {}): FakeBridge {
     // P3.1: driven by viewsStore.test.ts.
     setViews: unimplemented('setViews'),
     setLastView: unimplemented('setLastView'),
+    setDefaultView: unimplemented('setDefaultView'),
+    setLaunchFullScreen: unimplemented('setLaunchFullScreen'),
     // P3.7 (QUAL-1/7).
     setStreams: unimplemented('setStreams'),
     cameraStreamQualities: unimplemented('cameraStreamQualities'),

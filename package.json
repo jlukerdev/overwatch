@@ -1,7 +1,7 @@
 {
   "name": "view-protect",
   "productName": "OverWatch",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "private": true,
   "description": "OverWatch: live camera grid Views for UniFi Protect or RTSP cameras, for Windows, macOS and Raspberry Pi OS.",
   "homepage": "https://github.com/jlukerdev/overwatch",

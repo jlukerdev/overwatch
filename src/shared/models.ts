@@ -222,6 +222,13 @@ export type StreamsConfig = z.infer<typeof StreamsConfigSchema>
 export const UiConfigSchema = z
   .object({
     overlayAutoHideSec: z.number().positive().default(DEFAULT_OVERLAY_AUTO_HIDE_SEC),
+    /**
+     * WIN-3: open the window full screen, in focus mode, at every launch (the View editor's "Launch
+     * in full screen"). App-wide, not per mode. Defaulted, so an older file loads as `false` with no
+     * `schemaVersion` bump. The `--fullscreen` switch does the same for one launch and never writes
+     * this (src/main/launchFullScreen.ts).
+     */
+    launchFullScreen: z.boolean().default(false),
   })
   .prefault({})
 export type UiConfig = z.infer<typeof UiConfigSchema>
@@ -384,6 +391,8 @@ export const RtspConfigSchema = z
     streams: PersistedRtspStreamsSchema,
     views: z.array(ViewSchema).default(() => []),
     lastViewId: z.string().min(1).nullable().default(null),
+    /** VIEW-9: the RTSP mode's default View, as the top-level `defaultViewId` is Protect's. */
+    defaultViewId: z.string().min(1).nullable().default(null),
   })
   .prefault({})
 export type RtspConfig = z.infer<typeof RtspConfigSchema>
@@ -398,12 +407,18 @@ export type RtspConfig = z.infer<typeof RtspConfigSchema>
  * `lastViewId` is **not** checked against `views[]`. A dangling id is a normal state (the View was
  * deleted elsewhere) and the View switcher falls back to the first View (VIEW-6); rejecting the
  * whole config over it would cost every View.
+ *
+ * `defaultViewId` (VIEW-9) is the View the app opens on at every launch: main copies it into
+ * `lastViewId` once per process when it names a stored View (src/main/config/modeViews.ts,
+ * `withDefaultViewsApplied`). `null` keeps VIEW-6's "reopen the last View". Not checked against
+ * `views[]` either, for the same reason; absent loads as `null`, with no `schemaVersion` bump.
  */
 export const SettingsSchema = z.object({
   console: ConsoleConfigSchema,
   doorLinks: DoorLinksSchema,
   views: z.array(ViewSchema).default(() => []),
   lastViewId: z.string().min(1).nullable().default(null),
+  defaultViewId: z.string().min(1).nullable().default(null),
   streams: StreamsConfigSchema,
   ui: UiConfigSchema,
   /** DOOR-6 (P5.6): the Access read intervals. Used only while Access is on (DOOR-0). */

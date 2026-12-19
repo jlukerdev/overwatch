@@ -8,6 +8,7 @@ import {
   settingsForRenderer,
   viewsOf,
   withActiveViews,
+  withDefaultViewsApplied,
   withViewsOf,
 } from '../../src/main/config/modeViews'
 import { ConfigSchema, CONFIG_SCHEMA_VERSION, type Config } from '../../src/main/config/schema'
@@ -58,7 +59,7 @@ describe('reading a mode`s Views', () => {
     })
     expect(old.mode).toBe('protect')
     expect(ids(activeViews(old).views)).toEqual(['p1'])
-    expect(viewsOf(old, 'rtsp')).toEqual({ views: [], lastViewId: null })
+    expect(viewsOf(old, 'rtsp')).toEqual({ views: [], lastViewId: null, defaultViewId: null })
   })
 })
 
@@ -134,5 +135,105 @@ describe('settingsForRenderer', () => {
     const snapshot = structuredClone(stored)
     settingsForRenderer(stored)
     expect(stored).toEqual(snapshot)
+  })
+})
+
+/** Both modes with a default View each (VIEW-9), last View elsewhere. */
+function withDefaults(
+  mode: 'protect' | 'rtsp',
+  protectDefault: string | null,
+  rtspDefault: string | null,
+): Config {
+  return ConfigSchema.parse({
+    schemaVersion: CONFIG_SCHEMA_VERSION,
+    mode,
+    views: [view('p1'), view('p2')],
+    lastViewId: 'p2',
+    defaultViewId: protectDefault,
+    rtsp: {
+      streams: [STREAM],
+      views: [view('r1'), view('r2')],
+      lastViewId: 'r2',
+      defaultViewId: rtspDefault,
+    },
+  })
+}
+
+describe('default Views (VIEW-9)', () => {
+  it('loads a config from before default Views as no default in either mode', () => {
+    const old = config('protect')
+    expect(viewsOf(old, 'protect').defaultViewId).toBeNull()
+    expect(viewsOf(old, 'rtsp').defaultViewId).toBeNull()
+  })
+
+  it('reads and writes each mode`s own default', () => {
+    const both = withDefaults('protect', 'p1', 'r1')
+    expect(viewsOf(both, 'protect').defaultViewId).toBe('p1')
+    expect(viewsOf(both, 'rtsp').defaultViewId).toBe('r1')
+    const cleared = withViewsOf(both, 'rtsp', { defaultViewId: null })
+    expect(cleared.rtsp.defaultViewId).toBeNull()
+    expect(cleared.defaultViewId).toBe('p1')
+    const set = withViewsOf(both, 'protect', { defaultViewId: 'p2' })
+    expect(set.defaultViewId).toBe('p2')
+    expect(set.rtsp.defaultViewId).toBe('r1')
+  })
+
+  it('clears the default when a new list no longer has it (a delete), in that mode only', () => {
+    const both = withDefaults('protect', 'p1', 'r1')
+    const deleted = withViewsOf(both, 'protect', { views: [view('p2')], lastViewId: 'p2' })
+    expect(deleted.defaultViewId).toBeNull()
+    expect(deleted.rtsp.defaultViewId).toBe('r1')
+    const rtspDeleted = withViewsOf(both, 'rtsp', { views: [view('r2')] })
+    expect(rtspDeleted.rtsp.defaultViewId).toBeNull()
+    expect(rtspDeleted.defaultViewId).toBe('p1')
+  })
+
+  it('keeps the default when the new list still has it, and when only the last View changes', () => {
+    const both = withDefaults('protect', 'p1', null)
+    expect(withViewsOf(both, 'protect', { views: [view('p2'), view('p1')] }).defaultViewId).toBe(
+      'p1',
+    )
+    expect(withViewsOf(both, 'protect', { lastViewId: 'p1' }).defaultViewId).toBe('p1')
+  })
+
+  it('lets a patch that sets the default win over the clearing', () => {
+    const both = withDefaults('protect', 'p1', null)
+    const next = withViewsOf(both, 'protect', { views: [view('p2')], defaultViewId: 'p2' })
+    expect(next.defaultViewId).toBe('p2')
+  })
+
+  it('opens each mode on its default at launch, whatever mode is active', () => {
+    for (const mode of ['protect', 'rtsp'] as const) {
+      const applied = withDefaultViewsApplied(withDefaults(mode, 'p1', 'r1'))
+      expect(applied.lastViewId).toBe('p1')
+      expect(applied.rtsp.lastViewId).toBe('r1')
+      // The default itself stays.
+      expect(applied.defaultViewId).toBe('p1')
+      expect(applied.rtsp.defaultViewId).toBe('r1')
+    }
+  })
+
+  it('keeps the last View with no default, or a default that names no View', () => {
+    const none = withDefaults('protect', null, null)
+    expect(withDefaultViewsApplied(none)).toBe(none)
+    const dangling = withDefaults('protect', 'gone', 'r1')
+    const applied = withDefaultViewsApplied(dangling)
+    expect(applied.lastViewId).toBe('p2')
+    expect(applied.defaultViewId).toBe('gone')
+    expect(applied.rtsp.lastViewId).toBe('r1')
+  })
+
+  it('does not mutate the config it is given', () => {
+    const stored = withDefaults('rtsp', 'p1', 'r1')
+    const snapshot = structuredClone(stored)
+    withDefaultViewsApplied(stored)
+    expect(stored).toEqual(snapshot)
+  })
+
+  it('shows the renderer the active mode`s default only', () => {
+    const shown = settingsForRenderer(withDefaults('rtsp', 'p1', 'r1'))
+    expect(shown.defaultViewId).toBe('r1')
+    expect(shown.rtsp.defaultViewId).toBeNull()
+    expect(settingsForRenderer(withDefaults('protect', 'p1', 'r1')).defaultViewId).toBe('p1')
   })
 })

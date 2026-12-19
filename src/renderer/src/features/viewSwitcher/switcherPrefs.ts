@@ -55,3 +55,11 @@ export function viewItemTitle(name: string, index: number): string {
   const key = viewShortcutKey(index)
   return key === null ? name : `${name} (${key})`
 }
+
+/**
+ * VIEW-9: a View's name as its button announces it, in the switcher and the editor's list: with
+ * " (default)" for the default View, whose star is decorative.
+ */
+export function viewItemName(name: string, isDefault: boolean): string {
+  return isDefault ? `${name} (default)` : name
+}

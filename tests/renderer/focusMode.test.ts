@@ -13,6 +13,7 @@ import {
   focusModeAlerts,
   isFocusExitKey,
   focusModeApplies,
+  fullScreenButtonPress,
   isFocusModeKey,
   type FocusModeKey,
 } from '../../src/renderer/src/features/viewSwitcher/focusMode'
@@ -188,5 +189,36 @@ describe('isFocusExitKey (WIN-2)', () => {
     expect(isFocusExitKey(key('Escape'), { tagName: 'DIV', isContentEditable: true }, BOTH)).toBe(
       false,
     )
+  })
+})
+
+describe('the header`s full-screen button (WIN-2, F1.1.0-1)', () => {
+  it('enters full screen and focus mode together on Live with the editor closed', () => {
+    expect(fullScreenButtonPress(false, true, false)).toEqual({
+      fullScreen: true,
+      requestFocus: true,
+    })
+  })
+
+  it('enters full screen alone on another screen or with the editor open', () => {
+    expect(fullScreenButtonPress(false, false, false)).toEqual({
+      fullScreen: true,
+      requestFocus: false,
+    })
+    expect(fullScreenButtonPress(false, true, true)).toEqual({
+      fullScreen: true,
+      requestFocus: false,
+    })
+  })
+
+  it('leaves full screen alone, wherever it is pressed', () => {
+    for (const onLive of [true, false]) {
+      for (const editing of [true, false]) {
+        expect(fullScreenButtonPress(true, onLive, editing)).toEqual({
+          fullScreen: false,
+          requestFocus: false,
+        })
+      }
+    }
   })
 })

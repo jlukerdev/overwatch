@@ -132,6 +132,9 @@ const impl: ViewProtectApi = {
   ensureStream: (input): Promise<IpcResult<StreamHandle>> => call(IPC.ensureStream, input),
   setViews: (input): Promise<IpcResult<AppState>> => call(IPC.setViews, input),
   setLastView: (input): Promise<IpcResult<AppState>> => call(IPC.setLastView, input),
+  setDefaultView: (input): Promise<IpcResult<AppState>> => call(IPC.setDefaultView, input),
+  setLaunchFullScreen: (input): Promise<IpcResult<AppState>> =>
+    call(IPC.setLaunchFullScreen, input),
   setMode: (input): Promise<IpcResult<AppState>> => call(IPC.setMode, input),
   saveRtspStream: (input): Promise<IpcResult<AppState>> => call(IPC.saveRtspStream, input),
   deleteRtspStream: (input): Promise<IpcResult<AppState>> => call(IPC.deleteRtspStream, input),

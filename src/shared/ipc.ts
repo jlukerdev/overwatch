@@ -63,6 +63,15 @@ export const BRIDGE_KEY = 'viewProtect'
  */
 export const PERF_RUN_QUERY_PARAM = 'perf'
 
+/**
+ * WIN-3: the query parameter main adds to the renderer's URL (`?launchFocus=1`) when the window is
+ * opened full screen at launch, by the "Launch in full screen" setting or the `--fullscreen`
+ * switch. The renderer then starts with focus mode requested (VIEW-4), once: it removes the
+ * parameter from its URL as it reads it, so a reload does not ask again
+ * (features/viewSwitcher/focusPrefs.ts). Never set in a perf run.
+ */
+export const LAUNCH_FOCUS_QUERY_PARAM = 'launchFocus'
+
 // -------------------------------------------------------------------------------------------------
 // Result envelope and errors
 
@@ -553,6 +562,23 @@ export const SetLastViewInputSchema = z.object({
 export type SetLastViewInput = z.infer<typeof SetLastViewInputSchema>
 
 /**
+ * VIEW-9: make a View the default (the one the app opens on at every launch), or clear the
+ * default with `null`. Its own channel, like `setLastView`: it acts at once from the View editor's
+ * list footer, not with the draft's Save. `mode` is the mode whose list the id was picked from,
+ * refused like `SetViewsInputSchema`'s when it is no longer the stored mode (MODE-4); main also
+ * refuses an id that names no stored View.
+ */
+export const SetDefaultViewInputSchema = z.object({
+  defaultViewId: z.string().min(1).nullable(),
+  mode: AppModeSchema,
+})
+export type SetDefaultViewInput = z.infer<typeof SetDefaultViewInputSchema>
+
+/** WIN-3: the "Launch in full screen" setting (`ui.launchFullScreen`), app-wide. */
+export const SetLaunchFullScreenInputSchema = z.object({ launchFullScreen: z.boolean() })
+export type SetLaunchFullScreenInput = z.infer<typeof SetLaunchFullScreenInputSchema>
+
+/**
  * MODE-1/4: switch the app mode. Only the mode crosses: main saves it, tears down or restores the
  * Protect side itself and answers with the new `AppState` (whose `settings.views` are then the new
  * mode's Views). An unknown mode is refused here rather than loaded as Protect: the lenient
@@ -975,6 +1001,20 @@ export const IPC = {
   /** VIEW-4/6: make a View the active one and remember it across restarts. Must name a stored View. */
   setLastView: call('vp:views/active', SetLastViewInputSchema, AppStateSchema),
   /**
+   * VIEW-9: set or clear the active mode's default View, persisted at once. Must name a stored
+   * View (or be `null`). Deleting the default View through `setViews` clears it in the same write.
+   */
+  setDefaultView: call('vp:views/default', SetDefaultViewInputSchema, AppStateSchema),
+  /**
+   * WIN-3: persist "Launch in full screen" (`ui.launchFullScreen`). Read at the next launch only;
+   * nothing changes in the running window.
+   */
+  setLaunchFullScreen: call(
+    'vp:ui/launchFullScreen',
+    SetLaunchFullScreenInputSchema,
+    AppStateSchema,
+  ),
+  /**
    * MODE-1/4: switch between UniFi Protect and RTSP streams mode, persisted at once (MODE-2: there is
    * no separate Save). Switching to RTSP closes the Protect feeds and the door-state monitor, drops
    * the inventory and unregisters every go2rtc stream; switching back behaves like a launch (CON-4).
@@ -1189,6 +1229,10 @@ export interface ViewProtectApi {
   setViews(input: SetViewsInput): Promise<IpcResult<AppState>>
   /** VIEW-4/6: switch the active View. */
   setLastView(input: SetLastViewInput): Promise<IpcResult<AppState>>
+  /** VIEW-9: set or clear the active mode's default View. */
+  setDefaultView(input: SetDefaultViewInput): Promise<IpcResult<AppState>>
+  /** WIN-3: the "Launch in full screen" setting, persisted. */
+  setLaunchFullScreen(input: SetLaunchFullScreenInput): Promise<IpcResult<AppState>>
   /** MODE-1/4: switch the app mode, persisted at once. */
   setMode(input: SetModeInput): Promise<IpcResult<AppState>>
   /** RTSP-1/2: create or edit an RTSP stream; URLs are write-only. */

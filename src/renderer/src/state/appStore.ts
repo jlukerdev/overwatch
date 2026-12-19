@@ -118,6 +118,13 @@ export interface AppStoreState {
    * (MODE-4), refused by main once it is no longer the stored mode.
    */
   setLastView: (viewId: string | null, mode: AppMode) => Promise<IpcResult<AppState>>
+  /**
+   * VIEW-9: set (an id) or clear (`null`) the default View. `mode` as for `setLastView`. Called by
+   * the View store (viewsStore.ts), queued with the other View mutations.
+   */
+  setDefaultView: (defaultViewId: string | null, mode: AppMode) => Promise<IpcResult<AppState>>
+  /** WIN-3: persist "Launch in full screen" (`ui.launchFullScreen`). */
+  setLaunchFullScreen: (launchFullScreen: boolean) => Promise<IpcResult<AppState>>
   /** DOOR-2: persist the whole camera → door map. */
   setDoorLinks: (input: SetDoorLinksInput) => Promise<IpcResult<AppState>>
   /**
@@ -329,6 +336,10 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
     setStreams: async (input) => fold(await bridge().setStreams(input)),
     setViews: async (input) => fold(await bridge().setViews(input)),
     setLastView: async (viewId, mode) => fold(await bridge().setLastView({ viewId, mode })),
+    setDefaultView: async (defaultViewId, mode) =>
+      fold(await bridge().setDefaultView({ defaultViewId, mode })),
+    setLaunchFullScreen: async (launchFullScreen) =>
+      fold(await bridge().setLaunchFullScreen({ launchFullScreen })),
     setDoorLinks: async (input) => fold(await bridge().setDoorLinks(input)),
     unlockDoor: async (input) => bridge().unlockDoor(input),
 

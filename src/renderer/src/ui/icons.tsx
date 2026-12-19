@@ -83,6 +83,15 @@ export function CheckIcon(props: IconProps): JSX.Element {
   )
 }
 
+/** VIEW-9: the default View's marker, and the editor's default button. */
+export function StarIcon(props: IconProps): JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M8 2.6l1.53 3.9 4.18.25-3.24 2.65 1.06 4.05L8 11.2l-3.53 2.25 1.06-4.05-3.24-2.65 4.18-.25z" />
+    </Svg>
+  )
+}
+
 export function XIcon(props: IconProps): JSX.Element {
   return (
     <Svg {...props}>

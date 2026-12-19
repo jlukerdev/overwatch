@@ -107,12 +107,35 @@
 
 /* The look — hover, focus ring, the current View's accent bar — is `.sideItem` (styles.css). */
 .viewEditor__listItem {
+  display: flex;
   flex: 1;
+  align-items: center;
+  gap: 0.4rem;
   min-width: 0;
   padding: 0.35rem 0.6rem;
+}
+
+.viewEditor__listItemName {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* VIEW-9: the default View's star, filled, after its name; decorative (the name says "default"). */
+.viewEditor__listItemDefault,
+.viewEditor__defaultButton[aria-pressed='true'] .icon {
+  color: var(--accent);
+  fill: currentColor;
+}
+
+.viewEditor__listItemDefault {
+  margin-left: auto;
+}
+
+/* WIN-3's checkbox is app-wide, not about the Views below it: set apart from New View. */
+.viewEditor__listFooter > .viewEditor__checkRow {
+  margin-bottom: 0.5rem;
 }
 
 /* --- main column ------------------------------------------------------------------------------- */
@@ -144,6 +167,12 @@
   flex-direction: column;
   gap: 0.25rem;
   min-width: 10rem;
+}
+
+/* VIEW-9: Make default, on a row of its own under the name (a full-width item wraps). */
+.viewEditor__defaultRow {
+  display: flex;
+  flex-basis: 100%;
 }
 
 .viewEditor__nameField .field__label {

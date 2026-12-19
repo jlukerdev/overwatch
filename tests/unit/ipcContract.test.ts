@@ -34,8 +34,10 @@ import {
   SECRET_KEYS,
   SecretInputSchema,
   RtspsAvailabilitySchema,
+  SetDefaultViewInputSchema,
   SetDoorLinksInputSchema,
   SetLastViewInputSchema,
+  SetLaunchFullScreenInputSchema,
   SetModeInputSchema,
   SetStreamsInputSchema,
   SetViewsInputSchema,
@@ -329,6 +331,35 @@ describe('request schemas', () => {
     expect(SetLastViewInputSchema.safeParse({}).success).toBe(false)
     // MODE-4: the mode the id was picked in is required.
     expect(SetLastViewInputSchema.safeParse({ viewId: 'v1' }).success).toBe(false)
+  })
+
+  it('takes a View id or null, with its mode, for setDefaultView (VIEW-9)', () => {
+    expect(IPC.setDefaultView.channel).toBe('vp:views/default')
+    expect(IPC.setDefaultView.request).toBe(SetDefaultViewInputSchema)
+    expect(SetDefaultViewInputSchema.parse({ defaultViewId: 'v1', mode: 'protect' })).toEqual({
+      defaultViewId: 'v1',
+      mode: 'protect',
+    })
+    expect(SetDefaultViewInputSchema.parse({ defaultViewId: null, mode: 'rtsp' })).toEqual({
+      defaultViewId: null,
+      mode: 'rtsp',
+    })
+    expect(
+      SetDefaultViewInputSchema.safeParse({ defaultViewId: '', mode: 'protect' }).success,
+    ).toBe(false)
+    expect(SetDefaultViewInputSchema.safeParse({ defaultViewId: 'v1' }).success).toBe(false)
+    expect(SetDefaultViewInputSchema.safeParse({ mode: 'protect' }).success).toBe(false)
+  })
+
+  it('takes a boolean for setLaunchFullScreen, and nothing else (WIN-3)', () => {
+    expect(IPC.setLaunchFullScreen.channel).toBe('vp:ui/launchFullScreen')
+    expect(IPC.setLaunchFullScreen.request).toBe(SetLaunchFullScreenInputSchema)
+    expect(SetLaunchFullScreenInputSchema.parse({ launchFullScreen: true })).toEqual({
+      launchFullScreen: true,
+    })
+    for (const bad of [{}, { launchFullScreen: 'true' }, { launchFullScreen: 1 }, null]) {
+      expect(SetLaunchFullScreenInputSchema.safeParse(bad).success).toBe(false)
+    }
   })
 
   it('takes one of the two app modes for setMode, and nothing else (MODE-1/4)', () => {

@@ -4,12 +4,15 @@
 // reads as off and never throws, and a perf run neither reads nor writes it — the harness clicks
 // the header's "Live" button, which focus mode would hide.
 import { describe, expect, it } from 'vitest'
-import { PERF_RUN_QUERY_PARAM } from '../../src/shared/ipc'
+import { LAUNCH_FOCUS_QUERY_PARAM, PERF_RUN_QUERY_PARAM } from '../../src/shared/ipc'
 import {
   FOCUS_MODE_KEY,
+  hasLaunchFocus,
   isPerfRun,
   pageSearch,
   readFocusRequested,
+  takeLaunchFocus,
+  withoutLaunchFocus,
   writeFocusRequested,
 } from '../../src/renderer/src/features/viewSwitcher/focusPrefs'
 
@@ -81,5 +84,29 @@ describe('recognising a perf run', () => {
 
   it('has no query string outside a window (the node environment)', () => {
     expect(pageSearch()).toBe('')
+  })
+})
+
+describe('the launch in full screen mark (WIN-3)', () => {
+  it('is read from the query parameter main adds', () => {
+    expect(hasLaunchFocus(`?${LAUNCH_FOCUS_QUERY_PARAM}=1`)).toBe(true)
+    expect(hasLaunchFocus(`?other=2&${LAUNCH_FOCUS_QUERY_PARAM}=1`)).toBe(true)
+    expect(hasLaunchFocus('')).toBe(false)
+    expect(hasLaunchFocus('?other=1')).toBe(false)
+  })
+
+  it('never counts in a perf run', () => {
+    expect(hasLaunchFocus(`?${LAUNCH_FOCUS_QUERY_PARAM}=1&${PERF_RUN_QUERY_PARAM}=1`)).toBe(false)
+  })
+
+  it('is removed from the query string with every other parameter kept', () => {
+    expect(withoutLaunchFocus(`?${LAUNCH_FOCUS_QUERY_PARAM}=1`)).toBe('')
+    expect(withoutLaunchFocus(`?a=1&${LAUNCH_FOCUS_QUERY_PARAM}=1&b=2`)).toBe('?a=1&b=2')
+    expect(withoutLaunchFocus('?a=1')).toBe('?a=1')
+    expect(withoutLaunchFocus('')).toBe('')
+  })
+
+  it('is not there outside a window (the node environment)', () => {
+    expect(takeLaunchFocus()).toBe(false)
   })
 })

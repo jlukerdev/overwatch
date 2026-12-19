@@ -21,6 +21,7 @@ import { useAppStore } from '../../src/renderer/src/state/appStore'
 import {
   activeAfterDelete,
   createViewFromPreset,
+  defaultAfterToggle,
   deleteViewIn,
   duplicateViewIn,
   neighbourAfterDelete,
@@ -29,6 +30,7 @@ import {
   resolveActiveView,
   selectionNeedsStore,
   selectActiveView,
+  selectDefaultViewId,
   selectViews,
   STARTER_VIEW_NAME,
   starterCameraIds,
@@ -54,7 +56,11 @@ function view(id: string, cols = 2, rows = 2): View {
 
 const ids = (views: readonly View[]): string[] => views.map((v) => v.id)
 
-function appState(views: View[], lastViewId: string | null): AppState {
+function appState(
+  views: View[],
+  lastViewId: string | null,
+  defaultViewId: string | null = null,
+): AppState {
   return {
     version: '0.1.0',
     settings: {
@@ -69,11 +75,12 @@ function appState(views: View[], lastViewId: string | null): AppState {
       doorLinks: {},
       views,
       lastViewId,
+      defaultViewId,
       streams: { defaultGridQuality: 'low', defaultFillQuality: 'high' },
-      ui: { overlayAutoHideSec: 3 },
+      ui: { overlayAutoHideSec: 3, launchFullScreen: false },
       accessPolling: { withSocketSec: 5, withoutSocketSec: 2, unlockedSec: 1, detailsSec: 30 },
       mode: 'protect',
-      rtsp: { streams: [], views: [], lastViewId: null },
+      rtsp: { streams: [], views: [], lastViewId: null, defaultViewId: null },
     },
     keystoreAvailable: true,
     keystorePlainText: false,
@@ -248,6 +255,8 @@ interface FakeMain {
   lastViewId: string | null
   setViews: ReturnType<typeof vi.fn<ViewProtectApi['setViews']>>
   setLastView: ReturnType<typeof vi.fn<ViewProtectApi['setLastView']>>
+  defaultViewId: string | null
+  setDefaultView: ReturnType<typeof vi.fn<ViewProtectApi['setDefaultView']>>
 }
 
 /** A bridge that does what main's handlers do: validate, store, answer with the whole state. */
@@ -257,6 +266,8 @@ function installFakeMain(initial: View[], lastViewId: string | null): FakeMain {
     lastViewId,
     setViews: vi.fn<ViewProtectApi['setViews']>(),
     setLastView: vi.fn<ViewProtectApi['setLastView']>(),
+    defaultViewId: null,
+    setDefaultView: vi.fn<ViewProtectApi['setDefaultView']>(),
   }
   main.setViews.mockImplementation((input): Promise<IpcResult<AppState>> => {
     const parsed = SetViewsInputSchema.safeParse(input)
@@ -265,15 +276,23 @@ function installFakeMain(initial: View[], lastViewId: string | null): FakeMain {
     }
     main.views = parsed.data.views
     main.lastViewId = parsed.data.lastViewId
-    return Promise.resolve({ ok: true, value: appState(main.views, main.lastViewId) })
+    const answer = appState(main.views, main.lastViewId, main.defaultViewId)
+    return Promise.resolve({ ok: true, value: answer })
   })
   main.setLastView.mockImplementation((input): Promise<IpcResult<AppState>> => {
     main.lastViewId = input.viewId
-    return Promise.resolve({ ok: true, value: appState(main.views, main.lastViewId) })
+    const answer = appState(main.views, main.lastViewId, main.defaultViewId)
+    return Promise.resolve({ ok: true, value: answer })
+  })
+  main.setDefaultView.mockImplementation((input): Promise<IpcResult<AppState>> => {
+    main.defaultViewId = input.defaultViewId
+    const answer = appState(main.views, main.lastViewId, main.defaultViewId)
+    return Promise.resolve({ ok: true, value: answer })
   })
   const api = {
     setViews: main.setViews,
     setLastView: main.setLastView,
+    setDefaultView: main.setDefaultView,
   } as unknown as ViewProtectApi
   Object.defineProperty(globalThis, 'window', {
     value: { viewProtect: api },
@@ -532,5 +551,48 @@ describe('starterCameraIds (VIEW-4, RTSP-4)', () => {
     const streams = [cam('rtsp-2', 'B'), cam('rtsp-1', 'A')]
     starterCameraIds(streams, 'rtsp')
     expect(streams.map((s) => s.id)).toEqual(['rtsp-2', 'rtsp-1'])
+  })
+})
+
+describe('the default View (VIEW-9)', () => {
+  it('toggles: a View that is not the default becomes it, the default clears', () => {
+    expect(defaultAfterToggle(null, 'a')).toBe('a')
+    expect(defaultAfterToggle('b', 'a')).toBe('a')
+    expect(defaultAfterToggle('a', 'a')).toBeNull()
+  })
+
+  it('reads the stored default, null before the first load', () => {
+    expect(selectDefaultViewId(useAppStore.getState())).toBeNull()
+    installFakeMain([view('a')], 'a')
+    expect(selectDefaultViewId(useAppStore.getState())).toBeNull()
+  })
+
+  it('setDefaultView sends only the id and the mode, and folds the answer', async () => {
+    const main = installFakeMain([view('a'), view('b')], 'a')
+    const result = await viewsActions.setDefaultView('b')
+    expect(result.ok).toBe(true)
+    expect(main.setDefaultView).toHaveBeenCalledWith({ defaultViewId: 'b', mode: 'protect' })
+    expect(main.setViews).not.toHaveBeenCalled()
+    expect(selectDefaultViewId(useAppStore.getState())).toBe('b')
+    // The active View does not move.
+    expect(storeActive()?.id).toBe('a')
+    expect((await viewsActions.setDefaultView(null)).ok).toBe(true)
+    expect(selectDefaultViewId(useAppStore.getState())).toBeNull()
+  })
+
+  it('refuses a View that is not in the list, sending nothing', async () => {
+    const main = installFakeMain([view('a')], 'a')
+    const result = await viewsActions.setDefaultView('gone')
+    expect(result).toMatchObject({ ok: false, error: { kind: 'not-found' } })
+    expect(main.setDefaultView).not.toHaveBeenCalled()
+  })
+
+  it('is queued behind the mutations before it', async () => {
+    const main = installFakeMain([view('a'), view('b')], 'a')
+    const remove = viewsActions.deleteView('b')
+    const makeDefault = viewsActions.setDefaultView('b')
+    const results = await Promise.all([remove, makeDefault])
+    expect(results.map((r) => r.ok)).toEqual([true, false])
+    expect(main.setDefaultView).not.toHaveBeenCalled()
   })
 })

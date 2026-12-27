@@ -17,19 +17,19 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { createAccessMock, type AccessMock } from '../../scripts/mock-access/app.ts'
 import { SEED_DOORS } from '../../scripts/mock-access/doors.ts'
 import { createMockServer } from '../../scripts/mock-access/http.ts'
-import { createAccessClient, type AccessClient } from '../../src/main/access/client'
+import { createAccessClient, type AccessClient } from '../../src/core/access/client'
 import {
   createDoorStateMonitor,
   type DoorStateMonitor,
-} from '../../src/main/access/doorStateMonitor'
+} from '../../src/core/access/doorStateMonitor'
 import {
   accessNotificationsUrl,
   createAccessNotifications,
   type AccessNotificationsState,
-} from '../../src/main/access/notifications'
-import { ACCESS_API_PATH, ACCESS_EVENT_REMOTE_UNLOCK } from '../../src/main/access/types'
-import type { ConsoleEndpoint } from '../../src/main/console/endpoints'
-import { createPinnedAgent } from '../../src/main/tls/pinning'
+} from '../../src/core/access/notifications'
+import { ACCESS_API_PATH, ACCESS_EVENT_REMOTE_UNLOCK } from '../../src/core/access/types'
+import type { ConsoleEndpoint } from '../../src/core/console/endpoints'
+import { createPinnedAgent } from '../../src/core/tls/pinning'
 import type { DoorStates } from '../../src/shared/models'
 
 const HOST = '127.0.0.1'
@@ -122,7 +122,7 @@ describe('DOOR-6 against the mock over pinned TLS', () => {
     rmSync(certDir, { recursive: true, force: true })
   })
 
-  /** The monitor exactly as `src/main/index.ts` and the connection manager assemble it. */
+  /** The monitor exactly as `src/core/core.ts` and the connection manager assemble it. */
   function startMonitor(linked: readonly string[]): DoorStateMonitor {
     emitted = []
     events = []

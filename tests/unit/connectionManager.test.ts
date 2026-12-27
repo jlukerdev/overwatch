@@ -1,4 +1,4 @@
-// P1.5: the connection manager (src/main/connection.ts) — CON-1…5, CAM-1/2/3, R9, R11.
+// P1.5: the connection manager (src/core/connection.ts) — CON-1…5, CAM-1/2/3, R9, R11.
 //
 // Everything here runs on fakes: a services object the test can edit between calls (as Settings
 // does at runtime), a devices subscription the test drives by hand, and a recorded `emit` instead of
@@ -25,28 +25,28 @@ import {
   createConnectionManager,
   rtspsAvailability,
   type ConnectionServices,
-} from '../../src/main/connection'
-import { ConfigSchema, CONFIG_SCHEMA_VERSION, type Config } from '../../src/main/config/schema'
-import { accessEndpoint, protectEndpoint } from '../../src/main/console/endpoints'
-import { createRateLimiter } from '../../src/main/net/rateLimiter'
-import { ProtectApiError } from '../../src/main/protect/errors'
+} from '../../src/core/connection'
+import { ConfigSchema, CONFIG_SCHEMA_VERSION, type Config } from '../../src/core/config/schema'
+import { accessEndpoint, protectEndpoint } from '../../src/core/console/endpoints'
+import { createRateLimiter } from '../../src/core/net/rateLimiter'
+import { ProtectApiError } from '../../src/core/protect/errors'
 import type {
   ProtectSubscription,
   ProtectSubscriptionOptions,
   SubscriptionState,
   createDevicesSubscription,
   createEventsSubscription,
-} from '../../src/main/protect/subscriptions'
-import { PinRequiredError, hostPortKey } from '../../src/main/tls/pinning'
-import { createUnlockLog, type UnlockAttempt } from '../../src/main/access/unlockLog'
-import { AccessApiError, createAccessClient } from '../../src/main/access/client'
+} from '../../src/core/protect/subscriptions'
+import { PinRequiredError, hostPortKey } from '../../src/core/tls/pinning'
+import { createUnlockLog, type UnlockAttempt } from '../../src/core/access/unlockLog'
+import { AccessApiError, createAccessClient } from '../../src/core/access/client'
 import {
   BURST_POLL_MS,
   FAILURE_BACKOFF_MAX_MS,
   POLL_WITHOUT_SOCKET_MS,
   TRIGGER_COALESCE_MS,
   type DoorNotificationHandlers,
-} from '../../src/main/access/doorStateMonitor'
+} from '../../src/core/access/doorStateMonitor'
 import { createAccessMock } from '../../scripts/mock-access/app.ts'
 import { SEED_DOORS } from '../../scripts/mock-access/doors.ts'
 import { Request as UndiciRequest, Response as UndiciResponse } from 'undici'
@@ -625,7 +625,7 @@ describe('testConnection (CON-4)', () => {
 
   it('reports each half independently: a good key with a bad token is a normal answer', async () => {
     const enabled = setup({ accessEnabled: true })
-    const { AccessApiError } = await import('../../src/main/access/client')
+    const { AccessApiError } = await import('../../src/core/access/client')
     enabled.access.doors.mockRejectedValueOnce(
       new AccessApiError('GET /doors failed with HTTP 401 CODE_AUTH_FAILED.', {
         kind: 'auth',
@@ -696,7 +696,7 @@ describe("Test connection's door read (CON-4, DOOR-0)", () => {
 
   it('answers the same mapped error it records in the status, endpoint included', async () => {
     const enabled = setup({ accessEnabled: true })
-    const { AccessApiError } = await import('../../src/main/access/client')
+    const { AccessApiError } = await import('../../src/core/access/client')
     enabled.access.doors.mockRejectedValueOnce(
       new AccessApiError('GET /doors failed with HTTP 401 CODE_AUTH_FAILED.', {
         kind: 'auth',
@@ -721,7 +721,7 @@ describe("Test connection's door read (CON-4, DOOR-0)", () => {
       why: 'an unpinned Access endpoint',
       kind: 'pin-required',
       err: async () => {
-        const { AccessApiError } = await import('../../src/main/access/client')
+        const { AccessApiError } = await import('../../src/core/access/client')
         return new AccessApiError('pin', {
           kind: 'pin',
           cause: new PinRequiredError('192.0.2.10:12445'),
@@ -732,7 +732,7 @@ describe("Test connection's door read (CON-4, DOOR-0)", () => {
       why: 'a token without the door scopes',
       kind: 'auth',
       err: async () => {
-        const { AccessApiError } = await import('../../src/main/access/client')
+        const { AccessApiError } = await import('../../src/core/access/client')
         return new AccessApiError('GET /doors failed with HTTP 403.', { kind: 'forbidden' })
       },
     },
@@ -740,7 +740,7 @@ describe("Test connection's door read (CON-4, DOOR-0)", () => {
       why: 'a console that is down',
       kind: 'network',
       err: async () => {
-        const { AccessApiError } = await import('../../src/main/access/client')
+        const { AccessApiError } = await import('../../src/core/access/client')
         return new AccessApiError('GET /doors failed: ECONNREFUSED.', { kind: 'network' })
       },
     },
@@ -756,7 +756,7 @@ describe("Test connection's door read (CON-4, DOOR-0)", () => {
 
   it('maps an address that does not resolve to not-configured', async () => {
     const enabled = setup({ accessEnabled: true })
-    const { ConsoleEndpointError } = await import('../../src/main/console/endpoints')
+    const { ConsoleEndpointError } = await import('../../src/core/console/endpoints')
     enabled.services.access = () => {
       throw new ConsoleEndpointError('No console address is set yet.')
     }
@@ -767,7 +767,7 @@ describe("Test connection's door read (CON-4, DOOR-0)", () => {
 
   it('leaves the status alone when the console changes while the read is in flight', async () => {
     const enabled = setup({ accessEnabled: true })
-    const { AccessApiError } = await import('../../src/main/access/client')
+    const { AccessApiError } = await import('../../src/core/access/client')
     let fail = (): void => undefined
     enabled.access.doors.mockImplementationOnce(
       () =>
@@ -1599,7 +1599,7 @@ describe('unlockDoor (DOOR-3/4/5, P5.4)', () => {
 
   /** An `AccessApiError` as the client builds it for a thrown connection failure (`cause` kept). */
   async function connectError(kind: 'network' | 'timeout', message: string, code?: string) {
-    const { AccessApiError } = await import('../../src/main/access/client')
+    const { AccessApiError } = await import('../../src/core/access/client')
     const root = Object.assign(new Error(message), code === undefined ? {} : { code })
     const fetchFailed = new TypeError('fetch failed', { cause: root })
     return new AccessApiError(`PUT /doors/door-front/unlock failed: ${message}.`, {
@@ -1754,7 +1754,7 @@ describe('unlockDoor (DOOR-3/4/5, P5.4)', () => {
 
   it('maps a missing endpoint address to not-configured without throwing', async () => {
     const u = unlockSetup()
-    const { ConsoleEndpointError } = await import('../../src/main/console/endpoints')
+    const { ConsoleEndpointError } = await import('../../src/core/console/endpoints')
     u.services.access = () => {
       throw new ConsoleEndpointError('No console address is set yet.')
     }
@@ -1869,7 +1869,7 @@ describe('unlockDoor (DOOR-3/4/5, P5.4)', () => {
       const m = mocked(STORAGE.id)
       try {
         const result = await m.manager.unlockDoor('cam-bell')
-        // `forbidden` → the contract's `auth` (src/main/ipc/errors.ts); the message names the hub.
+        // `forbidden` → the contract's `auth` (src/core/ipc/errors.ts); the message names the hub.
         expect(result).toMatchObject({ ok: false, error: { kind: 'auth', retryable: false } })
         expect(!result.ok && result.error.message).toMatch(/Door Hub/)
         expect(m.sent).toEqual([`PUT /api/v1/developer/doors/${STORAGE.id}/unlock`])

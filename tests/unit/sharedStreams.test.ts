@@ -8,7 +8,7 @@
 //  - `<cameraId>_<quality>` round-trips (ARCHITECTURE §2 rule 3), so main can map a go2rtc stream
 //    back to a camera without a second index;
 //  - "down" and "up on a new port" are distinguishable without guessing (gate G2's recovery).
-import { isSafeStreamName } from '../../src/main/streams/go2rtcConfig'
+import { isSafeStreamName } from '../../src/core/streams/go2rtcConfig'
 import {
   GO2RTC_WS_PATH,
   go2rtcWsUrl,

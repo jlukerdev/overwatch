@@ -12,8 +12,8 @@ import {
   parseConsoleHost,
   protectEndpoint,
   protectSubscribeUrl,
-} from '../../src/main/console/endpoints'
-import { ACCESS_API_PATH, ACCESS_DEFAULT_PORT } from '../../src/main/access/types'
+} from '../../src/core/console/endpoints'
+import { ACCESS_API_PATH, ACCESS_DEFAULT_PORT } from '../../src/core/access/types'
 
 const consoleConfig = (overrides: Partial<ConsoleConfig> = {}): ConsoleConfig =>
   ConsoleConfigSchema.parse({ host: '192.0.2.10', ...overrides })

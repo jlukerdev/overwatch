@@ -1,4 +1,4 @@
-// P5.6: the connection manager's Doors screen half (src/main/connection.ts) — `watchDoorsScreen`,
+// P5.6: the connection manager's Doors screen half (src/core/connection.ts) — `watchDoorsScreen`,
 // `doorAction`, `setDoorEmergency`, `accessPollingChanged` and what clears the door list.
 //
 // `doorAction` and `setDoorEmergency` change physical doors, so the tests are written as the rules
@@ -16,24 +16,24 @@ import {
 import { ConsoleConfigSchema, type Door } from '@shared/models'
 import { Request as UndiciRequest, Response as UndiciResponse } from 'undici'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AccessApiError, createAccessClient } from '../../src/main/access/client'
+import { AccessApiError, createAccessClient } from '../../src/core/access/client'
 import {
   BURST_POLL_MS,
   DETAILS_POLL_MS,
   FAILURE_BACKOFF_MAX_MS,
   POLL_WITHOUT_SOCKET_MS,
   TRIGGER_COALESCE_MS,
-} from '../../src/main/access/doorStateMonitor'
-import type { UnlockAttempt } from '../../src/main/access/unlockLog'
-import { ConfigSchema, CONFIG_SCHEMA_VERSION, type Config } from '../../src/main/config/schema'
+} from '../../src/core/access/doorStateMonitor'
+import type { UnlockAttempt } from '../../src/core/access/unlockLog'
+import { ConfigSchema, CONFIG_SCHEMA_VERSION, type Config } from '../../src/core/config/schema'
 import {
   DOOR_MONITOR_AUTH_RETRY_MS,
   createConnectionManager,
   type ConnectionServices,
-} from '../../src/main/connection'
-import { accessEndpoint } from '../../src/main/console/endpoints'
-import { createRateLimiter } from '../../src/main/net/rateLimiter'
-import { PinRequiredError, hostPortKey } from '../../src/main/tls/pinning'
+} from '../../src/core/connection'
+import { accessEndpoint } from '../../src/core/console/endpoints'
+import { createRateLimiter } from '../../src/core/net/rateLimiter'
+import { PinRequiredError, hostPortKey } from '../../src/core/tls/pinning'
 import { createAccessMock } from '../../scripts/mock-access/app.ts'
 import { SEED_DOORS } from '../../scripts/mock-access/doors.ts'
 
@@ -1199,7 +1199,7 @@ describe('doorAction: the log and the status (DOOR-5, CON-5)', () => {
       new AccessApiError('The console refused the lock rule.', { kind: 'forbidden', status: 403 }),
     )
     const result = await h.manager.doorAction({ doorId: FRONT, action: 'lock' })
-    // `forbidden` is the contract's `auth` (src/main/ipc/errors.ts).
+    // `forbidden` is the contract's `auth` (src/core/ipc/errors.ts).
     expect(result).toMatchObject({ ok: false, error: { kind: 'auth', retryable: false } })
     expect(h.attempts).toEqual([
       expect.objectContaining({

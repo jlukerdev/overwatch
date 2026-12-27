@@ -6,7 +6,7 @@
 // in plain Node). Nothing here touches `app`, `dialog` or IPC.
 //
 // **No secrets** (CON-2, NFR-9): this file is plain JSON. The API key and the Access token live in
-// secrets.bin, encrypted (src/main/secrets/secrets.ts).
+// secrets.bin, encrypted (src/core/secrets/secrets.ts).
 import { mkdir, open, readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'

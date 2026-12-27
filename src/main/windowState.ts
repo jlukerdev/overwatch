@@ -82,7 +82,7 @@
 // No Electron import: the window, the displays, the file I/O and the timers are injected, so
 // tests/unit/windowState.test.ts drives every rule in plain Node.
 import { z } from 'zod'
-import { errorCode } from './fs/atomic'
+import { errorCode } from '../core/fs/atomic'
 
 /** The file under `userData` that holds the window's last normal bounds and state. */
 export const WINDOW_STATE_FILE = 'window-state.json'

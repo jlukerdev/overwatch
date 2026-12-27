@@ -193,7 +193,7 @@ export function buildPerfView(cameraIds: readonly string[]): PerfView {
  * {@link withPerfGridQuality}: the stored config is not touched here. That alone would not keep the
  * perf View out of the file — a `setViews` from the renderer would store the list it was shown,
  * `[perf]`, over the user's Views — so main also refuses every View write while a perf View is set
- * (`viewWritesBlocked` in src/main/ipc/handlers.ts, wired in index.ts). `null` (no View built yet)
+ * (`viewWritesBlocked` in src/core/ipc/handlers.ts, wired in index.ts). `null` (no View built yet)
  * returns `settings` unchanged.
  */
 export function withPerfView(settings: Settings, view: View | null): Settings {

@@ -47,7 +47,7 @@ export const STREAM_NAME_SEPARATOR = '_'
  * `..`) has no business in one.
  *
  * It is also a **strict subset of what main accepts**: `isSafeStreamName` in
- * src/main/streams/go2rtcConfig.ts allows `[A-Za-z0-9_-]{1,64}` and *throws* when the generated
+ * src/core/streams/go2rtcConfig.ts allows `[A-Za-z0-9_-]{1,64}` and *throws* when the generated
  * config would carry anything else. Everything this schema admits therefore passes that check —
  * hence no `.` here and the 64-character cap in {@link MAX_STREAM_NAME_LENGTH}. A name the renderer
  * could be handed but go2rtc would refuse to be configured with is a stream that fails at launch
@@ -57,7 +57,7 @@ export const STREAM_NAME_RE = new RegExp(
   `^[A-Za-z0-9-]+${STREAM_NAME_SEPARATOR}(?:${STREAM_QUALITIES.join('|')})$`,
 )
 
-/** The cap `isSafeStreamName` in main enforces on the whole name (src/main/streams/go2rtcConfig.ts). */
+/** The cap `isSafeStreamName` in main enforces on the whole name (src/core/streams/go2rtcConfig.ts). */
 export const MAX_STREAM_NAME_LENGTH = 64
 
 export const StreamNameSchema = z

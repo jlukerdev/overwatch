@@ -37,7 +37,7 @@ export function rootCause(err: unknown): unknown {
 /**
  * True for every way a request can run out of time: our own `AbortSignal.timeout` (`TimeoutError`,
  * or `AbortError` on an older runtime) and undici's own header and body deadlines, which the pinned
- * Agent sets (`src/main/tls/pinning.ts`). Missing the undici codes would classify a stalled console
+ * Agent sets (`src/core/tls/pinning.ts`). Missing the undici codes would classify a stalled console
  * as a network failure, which reads to the user as "unreachable" rather than "too slow".
  */
 export function isTimeoutError(err: unknown): boolean {

@@ -1,7 +1,7 @@
 // RTSP-1/2 (F1.0.2-5): the shapes and rules of a stream save before main writes anything — the
 // `vp:rtsp/streams/save` and `vp:rtsp/streams/delete` payload schemas (src/shared/ipc.ts), the
 // name rule shared by the Add/Edit dialog and main (src/shared/rtsp.ts), and how a save's
-// per-quality changes combine with the stored URLs (src/main/streams/rtspStreams.ts).
+// per-quality changes combine with the stored URLs (src/core/streams/rtspStreams.ts).
 // RTSP-3 (F1.0.2-6): the RTSP inventory and the stored-URL → go2rtc source transform.
 //
 // CON-2: a refusal never quotes the URL, which usually carries a camera password.
@@ -17,7 +17,7 @@ import {
   rtspInventory,
   sameRtspUrls,
   toRtspGo2rtcSource,
-} from '../../src/main/streams/rtspStreams'
+} from '../../src/core/streams/rtspStreams'
 
 const ID = 'rtsp-0f8e1c2a-3b4d-4e5f-8a9b-0c1d2e3f4a5b'
 const OTHER_ID = 'rtsp-1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d'

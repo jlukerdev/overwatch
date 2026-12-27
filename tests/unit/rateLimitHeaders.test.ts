@@ -2,7 +2,7 @@
 // partition key must never survive it. These tests moved here with the module itself, which the
 // P0.3 spike (scripts/spikes/lib/sanitize.ts) used to own.
 import { describe, expect, it } from 'vitest'
-import { collectRateLimitHeaders, filterRateLimitHeader } from '../../src/main/net/rateLimitHeaders'
+import { collectRateLimitHeaders, filterRateLimitHeader } from '../../src/core/net/rateLimitHeaders'
 
 describe('filterRateLimitHeader', () => {
   it('drops the partition key and keeps known parameters', () => {

@@ -8,7 +8,7 @@ import {
   ACCESS_NOTIFICATIONS_PATH,
   AccessNotificationSchema,
   AccessRemoteUnlockDataSchema,
-} from '../../../src/main/access/types.ts'
+} from '../../../src/core/access/types.ts'
 import { MOCK_HEADER, MOCK_HEADER_VALUE } from '../../mock-access/app.ts'
 
 export type FixtureSource = 'mock' | 'console'

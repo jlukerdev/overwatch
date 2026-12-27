@@ -1,4 +1,4 @@
-// P2.2: the stream registry (src/main/streams/registry.ts) — QUAL-8, CAM-4, CON-2/NFR-9, R4, R9,
+// P2.2: the stream registry (src/core/streams/registry.ts) — QUAL-8, CAM-4, CON-2/NFR-9, R4, R9,
 // NFR-6, SPEC §5.1/§6.1.
 //
 // Everything runs on fakes: a Protect client that counts its GETs and POSTs, a go2rtc manager that
@@ -22,12 +22,12 @@ import type { RtspStreamUrls } from '@shared/rtsp'
 import type { Camera } from '@shared/models'
 import { CameraSchema } from '@shared/models'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ProtectApiError } from '../../src/main/protect/errors'
+import { ProtectApiError } from '../../src/core/protect/errors'
 import {
   StreamRegistryError,
   createStreamRegistry,
   type StreamRegistry,
-} from '../../src/main/streams/registry'
+} from '../../src/core/streams/registry'
 
 const HOST = '192.0.2.10'
 const OTHER_HOST = 'attacker.example'

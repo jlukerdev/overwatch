@@ -1,4 +1,4 @@
-// MODE-4: per-mode Views (src/main/config/modeViews.ts) — which list a mode reads and writes, and
+// MODE-4: per-mode Views (src/core/config/modeViews.ts) — which list a mode reads and writes, and
 // what the renderer is shown. Pure functions over a parsed config, so no store and no IPC here; the
 // handlers' routing on top of them is in ipcHandlers.test.ts.
 import { ViewSchema, type View } from '@shared/models'
@@ -10,8 +10,8 @@ import {
   withActiveViews,
   withDefaultViewsApplied,
   withViewsOf,
-} from '../../src/main/config/modeViews'
-import { ConfigSchema, CONFIG_SCHEMA_VERSION, type Config } from '../../src/main/config/schema'
+} from '../../src/core/config/modeViews'
+import { ConfigSchema, CONFIG_SCHEMA_VERSION, type Config } from '../../src/core/config/schema'
 
 function view(id: string): View {
   return ViewSchema.parse({

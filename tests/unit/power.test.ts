@@ -1,5 +1,5 @@
 // P6.2: the display-sleep blocker (NFR-8) and the wake / network-change recovery triggers (NFR-7)
-// in src/main/power.ts.
+// in src/core/power.ts.
 //
 // Everything is a fake: the blocker records its ids, the power monitor is an emitter the test fires,
 // the network interfaces are whatever the test says they are, and the clock and timers are vitest's
@@ -16,7 +16,7 @@ import {
   type NetworkInterfacesReader,
   type PowerMonitorLike,
   type PowerOptions,
-} from '../../src/main/power'
+} from '../../src/core/power'
 
 type Interfaces = ReturnType<NetworkInterfacesReader>
 

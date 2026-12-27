@@ -1,4 +1,4 @@
-// P1.1/P3.1: the schemaVersion migration chain (src/main/config/migrations.ts). The mechanism is
+// P1.1/P3.1: the schemaVersion migration chain (src/core/config/migrations.ts). The mechanism is
 // driven with synthetic steps (an imagined version 0, and steps with an explicit target), and the
 // real chain — today the one step 1 -> 2 (P3.1, cell placements) — with v1 fixtures that have to
 // come out as valid current configs.
@@ -8,8 +8,8 @@ import {
   migrateConfig,
   type ConfigRecord,
   type MigrationStep,
-} from '../../src/main/config/migrations'
-import { ConfigSchema, CONFIG_SCHEMA_VERSION, defaultConfig } from '../../src/main/config/schema'
+} from '../../src/core/config/migrations'
+import { ConfigSchema, CONFIG_SCHEMA_VERSION, defaultConfig } from '../../src/core/config/schema'
 
 /** Synthetic 0 -> 1: version 0 is imagined to have held a single unnamed view layout. */
 const zeroToOne: MigrationStep = {

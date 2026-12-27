@@ -15,7 +15,7 @@
 // **Recovery (NFR-7).** After a sleep every socket may be dead without TCP having noticed (keepalive
 // takes a minute or more), and every backoff that grew while the network was gone is now just a
 // delay. Two triggers, one callback (`recover(reason)`, wired to the connection manager, go2rtc and
-// the renderer in `src/main/index.ts`):
+// the renderer by `recover` in `src/core/core.ts`):
 //
 //  1. `resume` from `powerMonitor`: reason `resume`. `suspend` is only logged.
 //  2. A network change. Electron's main process has no event for it, so `os.networkInterfaces()` is

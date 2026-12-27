@@ -1,9 +1,9 @@
-// P1.1/P3.1: the persisted config schema (src/main/config/schema.ts + src/shared/models.ts) against
+// P1.1/P3.1: the persisted config schema (src/core/config/schema.ts + src/shared/models.ts) against
 // SPEC §6 — the constraints the spec states (cells tile the grid, rotateIntervalSec >= 5, 4x4
 // maximum, gap 0..64), the defaults (QUAL-1, DOOR-0, CELL-2/4, VIEW-5's 16:9, VIEW-8's names shown) and the `null` =
 // inherit rule (QUAL-2/3). The tiling rules themselves are tested in viewLayout.test.ts.
 import { describe, expect, it } from 'vitest'
-import { ConfigSchema, CONFIG_SCHEMA_VERSION, defaultConfig } from '../../src/main/config/schema'
+import { ConfigSchema, CONFIG_SCHEMA_VERSION, defaultConfig } from '../../src/core/config/schema'
 import { CellSchema, ViewSchema } from '../../src/shared/models'
 
 /** `cols * rows` empty 1×1 cells, in canonical (row-major) order. */

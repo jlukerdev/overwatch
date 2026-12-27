@@ -68,7 +68,7 @@
 //
 // No Electron and no network of its own: the manager, the Protect client, the inventory, the pinned
 // host, the RTSP streams and URLs and the log are all injected, so every rule above is unit-tested in plain Node against fakes
-// (`tests/unit/streamRegistry.test.ts`). `src/main/index.ts` wires the real ones.
+// (`tests/unit/streamRegistry.test.ts`). `src/core/core.ts` wires the real ones.
 import type { IpcErrorKind } from '@shared/ipc'
 import { fallbackQuality, type Quality, type StreamQuality } from '@shared/quality'
 import { validateRtspUrl, type RtspStreamUrls } from '@shared/rtsp'
@@ -81,7 +81,7 @@ import { RTSP_STREAM_MESSAGES, toRtspGo2rtcSource } from './rtspStreams'
 
 /**
  * The kinds this module fails with, deliberately a subset of the contract's own: the IPC handler
- * maps them straight through (`src/main/ipc/handlers.ts`) instead of re-deciding what a registry
+ * maps them straight through (`src/core/ipc/handlers.ts`) instead of re-deciding what a registry
  * failure means, and a kind that is not in the contract cannot be invented here.
  */
 export type StreamRegistryErrorKind = Extract<
@@ -121,7 +121,7 @@ export interface StreamRegistryOptions {
   >
   /**
    * The Protect client for the console **as configured right now**, read per call rather than
-   * captured: `src/main/index.ts` rebuilds it when the address changes.
+   * captured: `src/core/core.ts` rebuilds it when the address changes.
    */
   readonly protect: () => Pick<ProtectClient, 'rtspsStreams' | 'createRtspsStreams'>
   /**
@@ -171,7 +171,7 @@ export interface StreamRegistry {
   /**
    * Drops cached RTSPS URLs — one camera's, or all of them — so the next `ensureStream` re-reads
    * them from the console (QUAL-8's "refresh on camera changes"; wired to the camera-inventory
-   * event in `src/main/index.ts`).
+   * event in `src/core/core.ts`).
    *
    * It deliberately **does not** touch go2rtc: the registered streams stay registered and a playing
    * cell keeps playing. A cached URL is only an optimisation over a GET, so dropping it costs one
@@ -206,7 +206,7 @@ export interface StreamRegistry {
   /**
    * App shutdown: forget every cached URL and every in-flight request, so nothing holds an alias
    * after the window is gone. The sidecar is **not** stopped here — `manager.stop()` owns that, and
-   * `will-quit` calls it alongside this (`src/main/index.ts`).
+   * `Core.shutdown` calls it alongside this (`src/core/core.ts`).
    */
   shutdown(): void
 }

@@ -35,7 +35,7 @@ export const RTSP_MODE_MESSAGES = {
 
 /**
  * A View write whose mode changed between the request and the write (MODE-4): see `saveFields` in
- * src/main/ipc/handlers.ts for why it is refused rather than written to either list.
+ * src/core/ipc/handlers.ts for why it is refused rather than written to either list.
  */
 export const MODE_SWITCHED_MESSAGE =
   'The app mode changed while the Views were being saved, so nothing was saved. Try again.'

@@ -1,7 +1,7 @@
 // P6.2: the cancellable backoff wait shared by the Protect feeds and the Access notifications
-// socket (src/main/net/backoffWait.ts). Fake timers only; nothing real is scheduled.
+// socket (src/core/net/backoffWait.ts). Fake timers only; nothing real is scheduled.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { startBackoffWait, timerSleep } from '../../src/main/net/backoffWait'
+import { startBackoffWait, timerSleep } from '../../src/core/net/backoffWait'
 
 beforeEach(() => {
   vi.useFakeTimers()

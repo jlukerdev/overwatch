@@ -55,7 +55,7 @@ import { QUALITIES, STREAM_QUALITIES } from '@shared/quality'
 import { streamHandle } from '@shared/streams'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { SECRET_KEYS as MAIN_SECRET_KEYS } from '../../src/main/secrets/secrets'
+import { SECRET_KEYS as MAIN_SECRET_KEYS } from '../../src/core/secrets/secrets'
 
 /** A fully populated state, so the walker below sees every key the schema can produce. */
 function sampleState(): AppState {
@@ -118,7 +118,7 @@ describe('the secret-key list', () => {
   // src/shared may not import from src/main, so the two lists are written out twice. This is the
   // only thing holding them together: a key added to the keystore and not to the contract would be
   // unreachable from Settings, and the reverse would be an `invalid-request` at runtime.
-  it('matches the keystore keys in src/main/secrets', () => {
+  it('matches the keystore keys in src/core/secrets', () => {
     expect([...SECRET_KEYS].sort()).toEqual([...MAIN_SECRET_KEYS].sort())
   })
 })

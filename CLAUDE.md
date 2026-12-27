@@ -10,7 +10,7 @@ This app is built and maintained by agents. Read `docs/SPEC.md` (how the app beh
 - **The Access API contract lives in `docs/reference/access-endpoints-v4.2.16.md`** (the door, lock-state and notification parts of Ubiquiti's official document, `docs/reference/access-api-reference-v4.2.16.pdf`). Check it before calling any Access endpoint. It is documented but not yet run against hardware (OS-1).
 - **Official Protect Integration API only.** Never use the private Protect API or username/password login.
 - **Secrets stay in main.** The renderer never sees API keys, tokens or RTSPS URLs. It only gets loopback go2rtc stream names/URLs.
-- Never disable TLS verification globally. Use the pinned agent in `src/main/tls/`.
+- Never disable TLS verification globally. Use the pinned agent in `src/core/tls/`.
 - go2rtc listens on `127.0.0.1` only.
 - Validate every IPC payload with the zod schemas in `src/shared/ipc.ts`.
 - Door unlock must always need explicit user interaction (DOOR-3/4). Never automate it.

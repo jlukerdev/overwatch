@@ -329,7 +329,7 @@ const KIND_BY_CODE: Readonly<Record<string, AccessErrorKind>> = {
   // model the API does not cover. The console answered and its token was accepted, so this is not
   // `server` (which would say the console is broken, mark the call retryable and turn the Access
   // status red) and not `auth`. `forbidden` is the existing kind for "the console refused this
-  // door": it is one of `DOOR_LEVEL_UNLOCK_KINDS` in `src/main/connection.ts`, so a failed unlock
+  // door": it is one of `DOOR_LEVEL_UNLOCK_KINDS` in `src/core/connection.ts`, so a failed unlock
   // of an offline door stays a fault of that door and the Access status stays connected. No new
   // kind was added because other files switch on the union. The Door Hub hint that normally goes
   // with `forbidden` is left off for these (see `responseErrorMessage`): the console's own `msg`

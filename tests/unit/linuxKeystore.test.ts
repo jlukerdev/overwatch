@@ -1,7 +1,7 @@
 // CON-2 on Linux (F1.0.3-4): the `--password-store` switch before `ready`, and the `basic_text`
 // fallback after it. Plain Node: both Electron objects are fakes.
 import { describe, expect, it, vi } from 'vitest'
-import { redactLogText } from '../../src/main/log/redact'
+import { redactLogText } from '../../src/core/log/redact'
 import {
   applyPasswordStoreSwitch,
   describePasswordStoreSwitch,

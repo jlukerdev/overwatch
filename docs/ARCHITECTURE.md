@@ -24,17 +24,21 @@
 ┌───────────────────────── Electron app ─────────────────────────┐
 │                                                                │
 │  MAIN (Node)                                                   │
-│   ├─ protect/   Integration API REST client + WS subscribers   │
-│   ├─ access/    Access API client, notifications WS, door state│
-│   ├─ streams/   go2rtc lifecycle, stream registry (both modes) │
-│   ├─ config/    JSON store (zod, migrations), per-mode Views   │
-│   ├─ secrets/   safeStorage wrapper (keys, token, RTSP URLs)   │
-│   ├─ tls/       TOFU cert pinning (undici Agent)               │
-│   ├─ appMode.ts mode gate: no UniFi call in RTSP mode          │
-│   ├─ connection.ts  inventory, device feed, status (CON-5)     │
-│   ├─ power.ts   display-sleep blocker, wake/network recovery   │
-│   ├─ logger.ts  rotating app log (redacted)                    │
-│   └─ ipc/       typed handlers (contract in src/shared)        │
+│   ├─ src/main  the Electron host: window, menus, safeStorage,  │
+│   │            header injection, powerMonitor, ipcMain binding │
+│   └─ src/core  the backend, no Electron                        │
+│       ├─ core.ts     assembles it from the host's ports        │
+│       ├─ protect/    Integration API REST client + WS feeds    │
+│       ├─ access/     Access API client, notifications WS, doors│
+│       ├─ streams/    go2rtc lifecycle, stream registry         │
+│       ├─ config/     JSON store (zod), per-mode Views          │
+│       ├─ secrets/    encrypted store (keys, token, RTSP URLs)  │
+│       ├─ tls/        TOFU cert pinning (undici Agent)          │
+│       ├─ appMode.ts  mode gate: no UniFi call in RTSP mode     │
+│       ├─ connection.ts  inventory, device feed, status (CON-5) │
+│       ├─ power.ts    sleep blocker, wake/network recovery      │
+│       ├─ logger.ts   rotating app log (redacted)               │
+│       └─ ipc/        typed handlers (contract in src/shared)   │
 │            ▲  contextBridge (typed, validated)                 │
 │  PRELOAD ──┘                                                   │
 │            ▼                                                   │
@@ -58,6 +62,13 @@
        └─ Access (Developer          read from secrets.bin)
            API, :12445)
 ```
+
+### The backend and its host
+"Main" in this document is the whole main process, which has two parts:
+
+- **`src/core` is the backend and has no Electron.** It may not import `electron`, `src/main`, `src/preload` or `src/renderer`, not even a type (lint-enforced, `eslint.config.mjs`). `createCore(ports)` in `src/core/core.ts` assembles it. Creating it does nothing; `start()` loads the config and secrets and builds the connection manager and the streaming half, `recover()` serves rule 6, and `shutdown()` awaits nothing. A failed service start is logged and never fatal, so Settings stays reachable.
+- **A host supplies the ports** (`CorePorts`): the data and logs folders, the encryption for `secrets.bin`, the event sink to the renderer, go2rtc's path, a callback when go2rtc's port and credential change, and whether the default View is saved at launch (not in a perf run). The host also creates the app log and the power handling, and binds the IPC router.
+- **`src/main` is the host**, the desktop app: window, menus, `safeStorage` and the Linux keystore, go2rtc's header injection, `powerMonitor`, the perf harness and `ipcMain`.
 
 ### Key rules
 1. **Secrets never reach the renderer.** The renderer asks main for things like "stream for camera X, quality low". Main hands back a *loopback go2rtc stream name and URL*, never the RTSPS URL, a user-entered RTSP stream address or a key. Of a stream address it learns only which qualities have one, as booleans (`secretsStored.rtspUrls`, RTSP-2).
@@ -95,8 +106,8 @@
 - `<userData>/config.json`: the app `mode`, Protect mode's Views, door links, the Access polling intervals, UI prefs, and the `rtsp` block (stream ids and names, RTSP mode's Views and last View; never an address). Schema in SPEC §6
 - `<userData>/secrets.bin`: safeStorage-encrypted `{ protectApiKey, accessToken, rtspUrls }`, where `rtspUrls` is `{ "<streamId>": { high?, medium?, low? } }`
 - `<userData>/window-state.json`: the main window's last normal bounds and whether it was maximized or full screen (WIN-1)
-- `<userData>/logs/app.log`: every main-process console line, the startup line, crashes and the renderer's warnings/errors, as `<time> <LEVEL> <message>`; rotated before 5 MiB to `app.log.1`…`.3`; written by `src/main/logger.ts`, every line passed through the redactor `src/main/log/redact.ts` first (NFR-9). Help → Show Log Files opens the folder
-- `<userData>/logs/unlock.log`: JSON Lines, one line per unlock, Doors screen door action and emergency change; rotated to `unlock.log.1` above 1 MiB; `src/main/access/unlockLog.ts` (DOOR-5)
+- `<userData>/logs/app.log`: every main-process console line, the startup line, crashes and the renderer's warnings/errors, as `<time> <LEVEL> <message>`; rotated before 5 MiB to `app.log.1`…`.3`; written by `src/core/logger.ts`, every line passed through the redactor `src/core/log/redact.ts` first (NFR-9). Help → Show Log Files opens the folder
+- `<userData>/logs/unlock.log`: JSON Lines, one line per unlock, Doors screen door action and emergency change; rotated to `unlock.log.1` above 1 MiB; `src/core/access/unlockLog.ts` (DOOR-5)
 - `<userData>/go2rtc.yaml`: generated on every launch and deleted once go2rtc answers, since it can hold stream sources. Never hand-edited
 
 ## 5. Updating

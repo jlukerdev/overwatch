@@ -121,12 +121,12 @@ export function toIpcError(err: unknown, fallback: { endpoint?: string | null } 
   }
   if (err instanceof AppModeError) {
     // MODE-4: a call the current app mode does not make. Nothing to retry until the user switches
-    // modes, and the message is a fixed sentence (src/main/appMode.ts).
+    // modes, and the message is a fixed sentence (src/core/appMode.ts).
     return { kind: err.kind, message: err.message, endpoint: where, retryable: false }
   }
   if (err instanceof RtspStreamError) {
     // RTSP-1/2: a stream save or delete refused (`bad-request` or `not-found`). Fixed sentences
-    // with no URL or id in them (src/main/streams/rtspStreams.ts), and repeating the same request
+    // with no URL or id in them (src/core/streams/rtspStreams.ts), and repeating the same request
     // cannot help.
     return { kind: err.kind, message: err.message, endpoint: where, retryable: false }
   }

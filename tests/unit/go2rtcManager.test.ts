@@ -1,4 +1,4 @@
-// P2.1: the go2rtc lifecycle (src/main/streams/go2rtcManager.ts) — SPEC §5.3, Gate G2, NFR-7,
+// P2.1: the go2rtc lifecycle (src/core/streams/go2rtcManager.ts) — SPEC §5.3, Gate G2, NFR-7,
 // CON-2/NFR-9, R4, R7.
 //
 // Everything runs on fakes: a hand-driven child process, a fake loopback HTTP API, a fake
@@ -32,7 +32,7 @@ import {
   type Go2rtcManagerOptions,
   type Go2rtcRuntime,
   type Go2rtcSpawn,
-} from '../../src/main/streams/go2rtcManager'
+} from '../../src/core/streams/go2rtcManager'
 
 const HOST = 'console.test'
 const SOURCE = `rtspx://${HOST}:7441/aBcDeFgHiJkLmNoP`

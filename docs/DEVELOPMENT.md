@@ -14,7 +14,8 @@ view-protect/
 │  └─ icons/                  icon.svg (source) → icon.png / .icns / .ico
 ├─ scripts/                   go2rtc fetch, type generation, icons, perf harness, Access mock, spikes
 ├─ src/
-│  ├─ main/                   Electron main process: owns all secrets and network access
+│  ├─ core/                   the backend, no Electron: owns all secrets and network access
+│  ├─ main/                   Electron main process: hosts the backend, window, menus
 │  ├─ preload/                typed contextBridge API
 │  ├─ shared/                 IPC contract + domain models (main ⇄ renderer)
 │  └─ renderer/               React UI (sandboxed)
@@ -93,7 +94,7 @@ GitHub Actions in `.github/workflows/`:
 
 ## Protect API types
 
-`src/main/protect/generated.ts` is generated from `docs/reference/protect-openapi-v7.3.74.json` and committed, so don't edit it by hand. `npm run typecheck` (and so `npm run build`) fails if it no longer matches the contract. App code imports from `src/main/protect/types.ts`, which applies the overrides for where the console differs from the contract (`docs/spikes/P0.3-protect-api.md` §6). When Protect is upgraded: vendor the new contract, update the path in `scripts/gen-protect-types.ts`, regenerate, and re-check those overrides.
+`src/core/protect/generated.ts` is generated from `docs/reference/protect-openapi-v7.3.74.json` and committed, so don't edit it by hand. `npm run typecheck` (and so `npm run build`) fails if it no longer matches the contract. App code imports from `src/core/protect/types.ts`, which applies the overrides for where the console differs from the contract (`docs/spikes/P0.3-protect-api.md` §6). When Protect is upgraded: vendor the new contract, update the path in `scripts/gen-protect-types.ts`, regenerate, and re-check those overrides.
 
 The `overrides` entry in `package.json` makes openapi-typescript (whose TypeScript peer range is `^5`) use the repo's TypeScript 6. Remove it once openapi-typescript supports TypeScript 6.
 

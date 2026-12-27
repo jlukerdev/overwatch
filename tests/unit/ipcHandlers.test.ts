@@ -1,4 +1,4 @@
-// P1.5: the main-process IPC router (src/main/ipc/handlers.ts).
+// P1.5: the main-process IPC router (src/core/ipc/handlers.ts).
 //
 // `createIpcRouter` is a pure function of its dependencies, so these tests call the handlers the way
 // `ipcMain` would — one payload in, one `IpcResult` out — with a fake services object, a fake
@@ -36,30 +36,30 @@ import type { StreamQuality } from '@shared/quality'
 import type { RtspStreamUrls } from '@shared/rtsp'
 import { streamHandle } from '@shared/streams'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ConfigSchema, CONFIG_SCHEMA_VERSION, type Config } from '../../src/main/config/schema'
-import type { ConnectionManager } from '../../src/main/connection'
+import { ConfigSchema, CONFIG_SCHEMA_VERSION, type Config } from '../../src/core/config/schema'
+import type { ConnectionManager } from '../../src/core/connection'
 import {
   createIpcRouter,
   registerIpcHandlers,
   type IpcHandler,
   type IpcHandlerServices,
   type IpcMainLike,
-} from '../../src/main/ipc/handlers'
-import { AccessApiError } from '../../src/main/access/client'
-import { AppModeError, RTSP_MODE_MESSAGES } from '../../src/main/appMode'
-import { ConsoleEndpointError } from '../../src/main/console/endpoints'
-import { toIpcError } from '../../src/main/ipc/errors'
-import { ProtectApiError } from '../../src/main/protect/errors'
-import { SecretsError } from '../../src/main/secrets/secrets'
+} from '../../src/core/ipc/handlers'
+import { AccessApiError } from '../../src/core/access/client'
+import { AppModeError, RTSP_MODE_MESSAGES } from '../../src/core/appMode'
+import { ConsoleEndpointError } from '../../src/core/console/endpoints'
+import { toIpcError } from '../../src/core/ipc/errors'
+import { ProtectApiError } from '../../src/core/protect/errors'
+import { SecretsError } from '../../src/core/secrets/secrets'
 import { withPerfGridQuality } from '../../src/main/perf/perfStats'
 import {
   StreamRegistryError,
   type StreamRegistry,
   type StreamRegistryErrorKind,
-} from '../../src/main/streams/registry'
-import { RtspStreamError } from '../../src/main/streams/rtspStreams'
-import { PinMismatchError, PinRequiredError } from '../../src/main/tls/pinning'
-import type { LeafCertInfo, PinCheckResult } from '../../src/main/tls/pinning'
+} from '../../src/core/streams/registry'
+import { RtspStreamError } from '../../src/core/streams/rtspStreams'
+import { PinMismatchError, PinRequiredError } from '../../src/core/tls/pinning'
+import type { LeafCertInfo, PinCheckResult } from '../../src/core/tls/pinning'
 import type { z } from 'zod'
 
 const FP_A =
@@ -2892,7 +2892,7 @@ describe('registerIpcHandlers', () => {
   })
 })
 
-describe('toIpcError (src/main/ipc/errors.ts)', () => {
+describe('toIpcError (src/core/ipc/errors.ts)', () => {
   const cases: {
     name: string
     error: unknown

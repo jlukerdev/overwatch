@@ -46,8 +46,8 @@
 //     randomness, the binary path, the platform and the log — is injected, so the whole lifecycle
 //     including the port race, the crash restart, the backoff and the give-up is unit-tested in
 //     plain Node with no real go2rtc binary and no Electron (`tests/unit/go2rtcManager.test.ts`).
-//     `app.getPath('userData')` and the `session`/`webRequest` header injection stay in
-//     `src/main/index.ts`, which is wired in a later task.
+//     The data folder and the header injection are the host's (`CorePorts` in
+//     `src/core/core.ts`; the desktop app's are in `src/main/index.ts`).
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
@@ -383,7 +383,7 @@ const nodeListenerPids = async (port: number): Promise<number[] | null> => {
 /**
  * The bundled binary for one platform/arch, in the layout `scripts/fetch-go2rtc.ts` installs
  * (`resources/bin/<platform>-<arch>/`, see `scripts/lib/go2rtc.ts`). Pure path arithmetic, so the
- * caller — `src/main/index.ts` in a later task — only has to supply the resources root.
+ * caller (`src/main/index.ts`) only has to supply the resources root.
  */
 export function go2rtcBinaryPath(
   resourcesRoot: string,

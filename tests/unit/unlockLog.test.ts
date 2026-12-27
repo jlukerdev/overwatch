@@ -1,4 +1,4 @@
-// P5.4 (DOOR-5): the unlock audit log in src/main/access/unlockLog.ts — JSON Lines at
+// P5.4 (DOOR-5): the unlock audit log in src/core/access/unlockLog.ts — JSON Lines at
 // `<userData>/logs/unlock.log`, size rotation to `unlock.log.1`, serialized writes, and a write
 // failure that is reported but never rejects (an unlock's answer must not depend on the log).
 // P5.6: the same lines also carry the Doors screen's actions (`action`, `doorName`, `minutes`,
@@ -15,7 +15,7 @@ import {
   formatUnlockLogLine,
   type UnlockAttempt,
   type UnlockLogFs,
-} from '../../src/main/access/unlockLog'
+} from '../../src/core/access/unlockLog'
 
 /** The four P5.6 detail fields as a cell unlock writes them. Spelled out so `toEqual` sees them. */
 const NO_DETAILS = { doorName: null, minutes: null, lockdown: null, evacuation: null } as const

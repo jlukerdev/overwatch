@@ -1,4 +1,4 @@
-// P2.1: the pure go2rtc values (src/main/streams/go2rtcConfig.ts) — SPEC §5.3, R4, R7, CON-2.
+// P2.1: the pure go2rtc values (src/core/streams/go2rtcConfig.ts) — SPEC §5.3, R4, R7, CON-2.
 //
 // Every assertion here is a security rule rather than a formatting preference, which is why the
 // generated config is checked line by line instead of by snapshot: `local_auth: true`, an empty
@@ -27,7 +27,7 @@ import {
   summarizeGo2rtcStream,
   toGo2rtcSource,
   type Go2rtcAuth,
-} from '../../src/main/streams/go2rtcConfig'
+} from '../../src/core/streams/go2rtcConfig'
 
 const HOST = 'console.test'
 const RTSPS = `rtsps://${HOST}:7441/aBcDeFgHiJkLmNoP?enableSrtp`

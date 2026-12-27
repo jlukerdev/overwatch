@@ -52,7 +52,7 @@
 // tried, so nothing has failed.
 //
 // **No Electron import, by construction.** The services, the event sink, the two subscription
-// factories and the clock are all injected (`src/main/index.ts` wires the real ones), so the unit
+// factories and the clock are all injected (`src/core/core.ts` wires the real ones), so the unit
 // tests drive every phase, the feed and the pin-clearing in plain Node with no window and no socket.
 import {
   IPC_EVENTS,
@@ -130,9 +130,9 @@ import { rtspInventory } from './streams/rtspStreams'
 import type { PinRegistry } from './tls/pinning'
 
 /**
- * The slice of main's `Services` this module uses, declared structurally on purpose: importing
- * `src/main/index.ts` for its `Services` type would pull Electron in at module load (it reads
- * `app`, `safeStorage` and `BrowserWindow`), and this file has to run in a plain Node test.
+ * The slice of the core's `Services` this module uses, declared structurally on purpose: it names
+ * exactly what is used, so a test can fake it, and `src/core/core.ts` imports this file, not the
+ * other way round.
  *
  * `current` is read on **every** call rather than captured: the user edits the console address and
  * the credentials while the app runs, and the clients and the pin store close over the same live
@@ -170,13 +170,13 @@ export interface ConnectionManagerOptions {
   readonly log?: (line: string) => void
   /**
    * DOOR-5: where every unlock attempt is recorded (`createUnlockLog`, wired in
-   * `src/main/index.ts`). Its `append` never rejects. Optional so the tests that never unlock need
+   * `src/core/core.ts`). Its `append` never rejects. Optional so the tests that never unlock need
    * not build one; without it attempts are only in `log`.
    */
   readonly unlockLog?: Pick<UnlockLog, 'append'>
   /**
    * DOOR-6: opens (and starts) the Access notifications WebSocket for the endpoint configured right
-   * now, or answers `null` when it cannot (`src/main/index.ts` wires the real one). Called only when
+   * now, or answers `null` when it cannot (`src/core/core.ts` wires the real one). Called only when
    * the door-state monitor starts, so never while Access is off (DOOR-0). The socket's own failures
    * are the opener's to log: they never move the Access status, and polling covers for it. Default:
    * no socket, polling only. The handle's `reconnectNow` (P6.2) is what `recover()` calls.
@@ -1276,14 +1276,14 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
    *  3. **Exactly one `PUT`.** No retry and no timer anywhere on this path (DOOR-3/4): a second PUT
    *     is a second door release, so only the user pressing again repeats one. That is why every
    *     failure answers `retryable: false` whatever its kind — the client's `retryable` is about
-   *     the read calls (src/main/access/client.ts).
+   *     the read calls (src/core/access/client.ts).
    *  4. **Outcome unknown is not a failure** (user decision 2026-11-18). When the PUT may have
    *     reached the console but no answer came back (`unlockOutcomeUnknown`), the door may have
    *     opened: the answer is `ok` with `outcome: 'unknown'` and the error's safe message as
    *     `reason`, so the renderer warns rather than inviting a second press.
    *  5. **Logged once the outcome is known** (DOOR-5), after the PUT resolved or rejected — but the
    *     answer never waits for the write: a stalled disk must not leave the button spinning after
-   *     the door opened. `append` never rejects (src/main/access/unlockLog.ts) and queues in call
+   *     the door opened. `append` never rejects (src/core/access/unlockLog.ts) and queues in call
    *     order, so the lines stay in the order the attempts ended.
    *
    * The Access status follows the answer the way Test connection's probe does — `connected` on success, `error`

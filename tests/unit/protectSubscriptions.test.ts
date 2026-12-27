@@ -1,4 +1,4 @@
-// P1.3: the two Protect subscription WebSockets (src/main/protect/subscriptions.ts).
+// P1.3: the two Protect subscription WebSockets (src/core/protect/subscriptions.ts).
 //
 // Everything runs on a **fake socket and a fake clock**: `webSocketImpl` is a hand-driven stand-in,
 // `now`/`sleep`/`random` are injected, and `sleep` is *gated* — it parks the caller until the test
@@ -12,8 +12,8 @@
 // shape, which is all there is for them (R11).
 import { Agent, type Dispatcher } from 'undici'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ProtectApiError } from '../../src/main/protect/errors'
-import type { RateLimiter } from '../../src/main/net/rateLimiter'
+import { ProtectApiError } from '../../src/core/protect/errors'
+import type { RateLimiter } from '../../src/core/net/rateLimiter'
 import {
   PROTECT_WS_CLOSE_RATE_LIMITED,
   createDevicesSubscription,
@@ -24,7 +24,7 @@ import {
   type ProtectSubscriptionOptions,
   type ProtectWebSocketCtor,
   type SubscriptionState,
-} from '../../src/main/protect/subscriptions'
+} from '../../src/core/protect/subscriptions'
 import type { CameraEvent, CameraStateChange } from '../../src/shared/models'
 import eventsWs from '../fixtures/protect/events-ws.motion.json'
 

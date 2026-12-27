@@ -8,7 +8,7 @@
 // schema and `defaultConfig()`.
 //
 // **No secrets here** (CON-2, NFR-9): the API key and the Access token live in `secrets.bin`,
-// encrypted with safeStorage (src/main/secrets/secrets.ts). config.json is plain, readable JSON.
+// encrypted with safeStorage (src/core/secrets/secrets.ts). config.json is plain, readable JSON.
 import { SettingsSchema } from '@shared/models'
 import { z } from 'zod'
 

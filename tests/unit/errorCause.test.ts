@@ -11,8 +11,8 @@ import {
   NEVER_CONNECTED_CODES,
   pinFailure,
   rootCause,
-} from '../../src/main/net/errorCause'
-import { PinMismatchError, PinRequiredError } from '../../src/main/tls/pinning'
+} from '../../src/core/net/errorCause'
+import { PinMismatchError, PinRequiredError } from '../../src/core/tls/pinning'
 
 const FP_A =
   '7B:12:B7:0C:1A:2B:3C:4D:5E:6F:70:81:92:A3:B4:C5:D6:E7:F8:09:1A:2B:3C:4D:5E:6F:70:81:92:A3:B4:C5'
@@ -68,7 +68,7 @@ describe('isTimeoutError', () => {
   })
 
   it("recognises undici's header and body deadlines", () => {
-    // These come from the pinned Agent's own timeouts (src/main/tls/pinning.ts). Missing them
+    // These come from the pinned Agent's own timeouts (src/core/tls/pinning.ts). Missing them
     // would report a slow console as unreachable.
     expect(isTimeoutError(coded('Headers Timeout Error', 'UND_ERR_HEADERS_TIMEOUT'))).toBe(true)
     expect(isTimeoutError(coded('Body Timeout Error', 'UND_ERR_BODY_TIMEOUT'))).toBe(true)

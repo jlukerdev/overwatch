@@ -1,12 +1,12 @@
-// P1.1: the config.json store (src/main/config/store.ts) — the first-run path, the atomic write
+// P1.1: the config.json store (src/core/config/store.ts) — the first-run path, the atomic write
 // (VIEW-6), serialized saves, and the recovery path for a corrupt, schema-invalid or
 // newer-than-known file. Real temp directories; no Electron and no mocks.
 import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createConfigStore, CONFIG_FILE_NAME } from '../../src/main/config/store'
-import { defaultConfig, type Config } from '../../src/main/config/schema'
+import { createConfigStore, CONFIG_FILE_NAME } from '../../src/core/config/store'
+import { defaultConfig, type Config } from '../../src/core/config/schema'
 
 const onPosix = process.platform !== 'win32'
 

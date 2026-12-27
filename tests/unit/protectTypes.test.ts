@@ -1,4 +1,4 @@
-// P0.3b: the app-facing Protect types (src/main/protect/types.ts) against the vendored contract
+// P0.3b: the app-facing Protect types (src/core/protect/types.ts) against the vendored contract
 // and the sanitized P0.3 fixtures.
 //
 // Two layers, because JSON imports widen string literals (`modelKey: string`, `state: string`,
@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import type { components } from '../../src/main/protect/generated'
+import type { components } from '../../src/core/protect/generated'
 import type {
   CameraFeatureFlags,
   CameraState,
@@ -30,7 +30,7 @@ import type {
   RtspsStreamsRequest,
   SmartDetectObjectType,
   TalkbackSession,
-} from '../../src/main/protect/types'
+} from '../../src/core/protect/types'
 import { Contract, pointerToken, responsePointer } from '../../scripts/lib/contract.ts'
 import cameras from '../fixtures/protect/cameras.json'
 import eventsWs from '../fixtures/protect/events-ws.motion.json'

@@ -1,4 +1,4 @@
-// P5.5: the UniFi Access notifications WebSocket (src/main/access/notifications.ts).
+// P5.5: the UniFi Access notifications WebSocket (src/core/access/notifications.ts).
 //
 // Same method as tests/unit/protectSubscriptions.test.ts: a **fake socket and a fake clock**.
 // `webSocketImpl` is a hand-driven stand-in, `now`/`sleep`/`random` are injected, and `sleep` is
@@ -9,7 +9,7 @@
 // §11.1), with made-up ids. Nothing here has run against hardware (OS-1).
 import { Agent, type Dispatcher } from 'undici'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { AccessApiError } from '../../src/main/access/client'
+import { AccessApiError } from '../../src/core/access/client'
 import {
   accessNotificationsUrl,
   createAccessNotifications,
@@ -18,10 +18,10 @@ import {
   type AccessNotificationsOptions,
   type AccessNotificationsState,
   type AccessWebSocketCtor,
-} from '../../src/main/access/notifications'
-import type { AccessNotification } from '../../src/main/access/types'
-import { accessEndpoint } from '../../src/main/console/endpoints'
-import { PinMismatchError, PinRequiredError } from '../../src/main/tls/pinning'
+} from '../../src/core/access/notifications'
+import type { AccessNotification } from '../../src/core/access/types'
+import { accessEndpoint } from '../../src/core/console/endpoints'
+import { PinMismatchError, PinRequiredError } from '../../src/core/tls/pinning'
 
 const URL_NOTIFICATIONS = 'wss://192.0.2.10:12445/api/v1/developer/devices/notifications'
 const TOKEN = 'access-notifications-test-token'

@@ -1,8 +1,8 @@
-// P6.3 (CON-2, NFR-9): the app log's redactor, src/main/log/redact.ts. Every value below is made up.
+// P6.3 (CON-2, NFR-9): the app log's redactor, src/core/log/redact.ts. Every value below is made up.
 import { describe, expect, it } from 'vitest'
-import { basicHeaderSecrets, redactLogText, REDACTED } from '../../src/main/log/redact'
-import * as go2rtcConfig from '../../src/main/streams/go2rtcConfig'
-import * as redact from '../../src/main/log/redact'
+import { basicHeaderSecrets, redactLogText, REDACTED } from '../../src/core/log/redact'
+import * as go2rtcConfig from '../../src/core/streams/go2rtcConfig'
+import * as redact from '../../src/core/log/redact'
 
 describe('redactLogText patterns', () => {
   it('redacts Basic and Bearer values', () => {

@@ -90,7 +90,7 @@ export interface IpcMainLike {
 }
 
 /**
- * The slice of main's `Services` the handlers use directly. Everything to do with connecting, the
+ * The slice of the core's `Services` the handlers use directly. Everything to do with connecting, the
  * camera inventory and persisting the console block goes through the {@link ConnectionManager}
  * instead, which is why `config` and the clients are absent here.
  */
@@ -124,7 +124,7 @@ export interface IpcRouterDeps {
   readonly getManager: () => ConnectionManager | null
   /**
    * The go2rtc stream registry (P2.2), in the same style as {@link IpcRouterDeps.getManager}:
-   * `null` until `src/main/index.ts` has built the sidecar manager and the registry, or for ever
+   * `null` until `src/core/core.ts` has built the sidecar manager and the registry, or for ever
    * if `startServices()` failed. Only `ensureStream` reads it, so a missing registry answers
    * `not-ready` on that one channel instead of making every other call unavailable.
    */
@@ -698,7 +698,7 @@ export function createIpcRouter(deps: IpcRouterDeps): ReadonlyMap<string, IpcHan
   // only, and nothing it shows the renderer (`settingsView`) touches `rtsp.streams` or a URL.
   //
   // CON-2: no URL is ever in a message, a log line or an error from here; every refusal is a fixed
-  // sentence (src/main/streams/rtspStreams.ts), and the reply carries booleans only.
+  // sentence (src/core/streams/rtspStreams.ts), and the reply carries booleans only.
   //
   // RTSP-3: after a successful write, a save or delete pushes the new RTSP inventory as `cameras`
   // (in RTSP mode only: `rtspStreamsChanged`), and a save that changed the URLs, or a delete, drops

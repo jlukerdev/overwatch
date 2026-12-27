@@ -1,4 +1,4 @@
-// P0.4 / P5.5: the Access zod schemas (src/main/access/types.ts) against the sanitized fixtures in
+// P0.4 / P5.5: the Access zod schemas (src/core/access/types.ts) against the sanitized fixtures in
 // tests/fixtures/access/, and the pure spike helpers (scripts/spikes/lib/access.ts). The shapes
 // follow the official reference (docs/reference/access-endpoints-v4.2.16.md). Today the fixtures
 // come from the mock (`_source: "mock"`) or are transcribed from the reference
@@ -29,7 +29,7 @@ import {
   AccessUnlockResponseSchema,
   DoorPositionStatusSchema,
   IsBindHubSchema,
-} from '../../src/main/access/types'
+} from '../../src/core/access/types'
 import { remoteUnlockNotification } from '../../scripts/mock-access/app.ts'
 import { SEED_DOORS } from '../../scripts/mock-access/doors.ts'
 import {

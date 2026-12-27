@@ -16,7 +16,7 @@
 //     Machine-readable without a parser of our own, and `tail -f` still reads like a log.
 //  2. **No secret ever** (CON-2, NFR-9). The entry has no field for a token, a URL or an RTSPS URL,
 //     and the `message` is an `IpcError` message, which `AccessApiError` and `toIpcError` already
-//     guarantee carries no token (src/main/access/client.ts rule 5).
+//     guarantee carries no token (src/core/access/client.ts rule 5).
 //  3. **Writes are serialized** through one promise chain, so two quick unlocks cannot interleave
 //     their lines or race the rotation (one renaming the file while the other appends to it).
 //  4. **A failed write never fails the unlock** (DOOR-3: the user must learn what the *door* did).
@@ -31,7 +31,7 @@
 // a prototype, and nothing here ever deletes the current file.
 //
 // No Electron import: the directory, the clock and the fs functions are injected, so the tests run
-// against a temp dir in plain Node and `src/main/index.ts` passes `app.getPath('userData')`.
+// against a temp dir in plain Node and `src/core/core.ts` passes the host's logs folder.
 import * as nodeFs from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DoorAction, DoorActionSent, IpcErrorKind } from '@shared/ipc'

@@ -79,7 +79,7 @@ export const LAUNCH_FOCUS_QUERY_PARAM = 'launchFocus'
  * What the renderer may be told about a failure. Deliberately narrow: a `kind` it can branch on and
  * a message written for a person, with no stack, no cause chain, no URL and no query string.
  *
- * `kind` mirrors `ProtectErrorKind` (src/main/protect/errors.ts) plus the cases that are the
+ * `kind` mirrors `ProtectErrorKind` (src/core/protect/errors.ts) plus the cases that are the
  * bridge's own: a call that arrived before the services existed, a request that failed validation,
  * and a console that is not configured yet. It is a string union rather than an open string because
  * both ends of this one are ours — unlike Protect's `state` values (see the leniency rule in
@@ -178,8 +178,8 @@ export type EndpointName = z.infer<typeof EndpointNameSchema>
 
 /**
  * Which credential a `setSecret`/`clearSecret` call means. The same two keys as
- * `SecretKey` in src/main/secrets/secrets.ts, repeated here because `src/shared` may not import from
- * `src/main`; `tests/unit/ipcContract.test.ts` holds the two lists together.
+ * `SecretKey` in src/core/secrets/secrets.ts, repeated here because `src/shared` may not import from
+ * `src/core`; `tests/unit/ipcContract.test.ts` holds the two lists together.
  */
 export const SECRET_KEYS = ['protectApiKey', 'accessToken'] as const
 export const SecretKeySchema = z.enum(SECRET_KEYS)
@@ -296,7 +296,7 @@ export const CertInfoSchema = z.object({
 })
 export type CertInfo = z.infer<typeof CertInfoSchema>
 
-/** The three CON-3 states, mirroring `PinCheckResult` in src/main/tls/pinning.ts. */
+/** The three CON-3 states, mirroring `PinCheckResult` in src/core/tls/pinning.ts. */
 export const PinCheckSchema = z.discriminatedUnion('state', [
   /** Nothing pinned yet: show the fingerprint and offer "Trust this certificate". */
   z.object({ state: z.literal('no-pin'), cert: CertInfoSchema }),

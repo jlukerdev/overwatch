@@ -1,5 +1,5 @@
 // The rotating app log (P6.3, NFR-9): `<userData>/logs/app.log`, plain-text lines, every one of
-// them redacted before it is written (`src/main/log/redact.ts`).
+// them redacted before it is written (`src/core/log/redact.ts`).
 //
 // Rules this module keeps:
 //  1. **One entry, one line to spot**: `<ISO-8601 UTC> <LEVEL> <message>`, LEVEL one of
@@ -29,7 +29,7 @@
 //     outage, not one per line.
 //
 // No Electron import: the directory, the clock, the fs functions and the secrets provider are
-// injected, so the tests run in plain Node and `src/main/index.ts` passes `app.getPath('userData')`.
+// injected, so the tests run in plain Node and the host (`src/main/index.ts`) passes its logs folder.
 import * as nodeFs from 'node:fs'
 import { join } from 'node:path'
 import { format } from 'node:util'

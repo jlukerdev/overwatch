@@ -31,7 +31,7 @@ import {
   AccessEmergencyRequestSchema,
   AccessLockRuleRequestSchema,
   AccessUnlockRequestSchema,
-} from '../../src/main/access/types.ts'
+} from '../../src/core/access/types.ts'
 import { createDoorStore } from './doors.ts'
 import type { DoorStore, DoorStoreOptions, MockDoor } from './doors.ts'
 import { isValidKey } from './ws.ts'

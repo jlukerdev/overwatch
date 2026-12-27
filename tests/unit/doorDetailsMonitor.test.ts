@@ -1,4 +1,4 @@
-// P5.6: the Doors screen's details reads (src/main/access/doorDetailsMonitor.ts) — each door's lock
+// P5.6: the Doors screen's details reads (src/core/access/doorDetailsMonitor.ts) — each door's lock
 // rule and the emergency status of all doors.
 //
 // On vitest's fake clock against hand-driven readers, so every rule in the module's header is a
@@ -6,12 +6,12 @@
 // the coalescing, and what a failure leaves behind.
 import type { DoorEmergency, DoorRule } from '@shared/models'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AccessApiError } from '../../src/main/access/client'
+import { AccessApiError } from '../../src/core/access/client'
 import {
   createDoorDetailsMonitor,
   detailsReadEndsRound,
   mergeDetailsScopes,
-} from '../../src/main/access/doorDetailsMonitor'
+} from '../../src/core/access/doorDetailsMonitor'
 
 const INTERVAL_MS = 30_000
 const NORMAL: DoorEmergency = { lockdown: false, evacuation: false }

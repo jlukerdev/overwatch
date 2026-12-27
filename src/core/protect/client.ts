@@ -12,7 +12,7 @@
 //  2. **Pinned TLS (CON-3).** The console presents a self-signed certificate, so the request has to
 //     carry the pinned undici `Agent` as its `dispatcher` — hence undici's `fetch` and not Node's
 //     global one, which has no per-request dispatcher. TLS verification is never disabled here or
-//     anywhere else (CLAUDE.md); `src/main/tls/` owns the pin.
+//     anywhere else (CLAUDE.md); `src/core/tls/` owns the pin.
 //  3. **No secret anywhere but main (CON-2, R5, NFR-9).** The API key is read through a callback on
 //     each request (so a key edited in Settings takes effect without rebuilding the client) and is
 //     never put in a message, a log line or an error `cause`. `rtsps-stream` responses are

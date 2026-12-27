@@ -34,6 +34,7 @@
 // nothing, so the `1`–`9` shortcuts keep working without a sidebar to click.
 import { useCallback, useEffect, useRef, useState, type JSX, type Ref } from 'react'
 import type { View } from '@shared/models'
+import { canEdit } from '../../state/access'
 import {
   selectionNeedsStore,
   useDefaultViewId,
@@ -185,45 +186,48 @@ export function ViewSwitcher({
           )}
         </p>
       )}
-      <div className="viewSwitcher__actions">
-        <button
-          type="button"
-          className={collapsed ? 'button button--primary button--icon' : 'button button--primary'}
-          disabled={creating}
-          aria-label={collapsed ? 'New View' : undefined}
-          title={collapsed ? 'New View' : undefined}
-          onClick={() => {
-            setCreating(true)
-            void viewsActions.createView(nextViewName(views)).then((result) => {
-              setCreating(false)
-              if (!result.ok) {
-                setError(result.error.message)
-                return
-              }
-              setError(null)
-              // createView makes the new View active, so lastViewId is its id.
-              const id = result.value.settings.lastViewId
-              if (id !== null) onEditView(id)
-            })
-          }}
-        >
-          <PlusIcon />
-          {collapsed ? null : 'New View'}
-        </button>
-        <button
-          type="button"
-          className={collapsed ? 'button button--icon' : 'button'}
-          disabled={activeViewId === null}
-          aria-label={collapsed ? 'Edit View' : undefined}
-          title={collapsed ? 'Edit View' : undefined}
-          onClick={() => {
-            if (activeViewId !== null) onEditView(activeViewId)
-          }}
-        >
-          <PencilIcon />
-          {collapsed ? null : 'Edit View'}
-        </button>
-      </div>
+      {/* DEV-2: a View-only device cannot change Views. */}
+      {canEdit() ? (
+        <div className="viewSwitcher__actions">
+          <button
+            type="button"
+            className={collapsed ? 'button button--primary button--icon' : 'button button--primary'}
+            disabled={creating}
+            aria-label={collapsed ? 'New View' : undefined}
+            title={collapsed ? 'New View' : undefined}
+            onClick={() => {
+              setCreating(true)
+              void viewsActions.createView(nextViewName(views)).then((result) => {
+                setCreating(false)
+                if (!result.ok) {
+                  setError(result.error.message)
+                  return
+                }
+                setError(null)
+                // createView makes the new View active, so lastViewId is its id.
+                const id = result.value.settings.lastViewId
+                if (id !== null) onEditView(id)
+              })
+            }}
+          >
+            <PlusIcon />
+            {collapsed ? null : 'New View'}
+          </button>
+          <button
+            type="button"
+            className={collapsed ? 'button button--icon' : 'button'}
+            disabled={activeViewId === null}
+            aria-label={collapsed ? 'Edit View' : undefined}
+            title={collapsed ? 'Edit View' : undefined}
+            onClick={() => {
+              if (activeViewId !== null) onEditView(activeViewId)
+            }}
+          >
+            <PencilIcon />
+            {collapsed ? null : 'Edit View'}
+          </button>
+        </div>
+      ) : null}
     </nav>
   )
 }

@@ -9,6 +9,7 @@
 // `settings.rtsp.streams` and, per stream, which qualities have an address from
 // `secretsStored.rtspUrls` (booleans). The dialog's rules live in ./streamForm.
 import { useState, type JSX } from 'react'
+import { canEdit } from '../../state/access'
 import { useAppStore } from '../../state/appStore'
 import { showToast } from '../../state/toastStore'
 import { confirmDialog } from '../../ui/ConfirmDialog'
@@ -28,6 +29,8 @@ export function StreamsScreen(): JSX.Element {
   const keystoreAvailable = useAppStore((s) => s.keystoreAvailable)
   const deleteRtspStream = useAppStore((s) => s.deleteRtspStream)
   const [editing, setEditing] = useState<Editing>(null)
+  // DEV-2: a View-only device sees the streams and changes none.
+  const editor = canEdit()
 
   const streams = sortStreams(settings?.rtsp.streams ?? [])
   const editingStream =
@@ -70,15 +73,17 @@ export function StreamsScreen(): JSX.Element {
 
   return (
     <section className="streams">
-      {settings === null ? null : <StreamsSettings streams={settings.streams} />}
+      {settings === null || !editor ? null : <StreamsSettings streams={settings.streams} />}
 
       <header className="streams__header row">
         <h2 className="streams__title">Streams</h2>
         <span className="streams__count app__muted">{streamCountLabel(streams.length)}</span>
-        <div className="streams__actions row">{streams.length === 0 ? null : addButton}</div>
+        <div className="streams__actions row">
+          {streams.length === 0 || !editor ? null : addButton}
+        </div>
       </header>
 
-      {keystoreAvailable ? null : (
+      {keystoreAvailable || !editor ? null : (
         <div className="banner banner--warn" role="status">
           <AlertIcon />
           <span className="banner__text">
@@ -94,8 +99,12 @@ export function StreamsScreen(): JSX.Element {
             <CameraIcon />
           </span>
           <h3 className="emptyState__title">No streams yet</h3>
-          <p className="emptyState__hint">Add a stream for each camera, using its RTSP address.</p>
-          <div className="emptyState__actions">{addButton}</div>
+          <p className="emptyState__hint">
+            {editor
+              ? 'Add a stream for each camera, using its RTSP address.'
+              : 'An Editor device can add them.'}
+          </p>
+          {editor ? <div className="emptyState__actions">{addButton}</div> : null}
         </div>
       ) : (
         <ul className="streams__list">
@@ -105,6 +114,7 @@ export function StreamsScreen(): JSX.Element {
               id={stream.id}
               name={stream.name}
               stored={rtspUrls[stream.id]}
+              editable={editor}
               onEdit={() => {
                 setEditing({ kind: 'edit', id: stream.id })
               }}

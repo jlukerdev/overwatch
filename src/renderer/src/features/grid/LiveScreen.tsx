@@ -59,6 +59,7 @@
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import type { ConnectionStatus } from '@shared/ipc'
 import type { View } from '@shared/models'
+import { canEdit } from '../../state/access'
 import { useAppStore } from '../../state/appStore'
 import { cameraListBody, setupGaps } from '../../state/camerasStore'
 import {
@@ -316,6 +317,15 @@ function LiveBody({ activeView, onOpenSettings, onOpenCameras }: LiveBodyProps):
 /** RTSP mode (MODE-3): with no streams there is nothing to show, and Streams is where to add one. */
 function noStreams(cameraCount: number, onOpenStreams: () => void): JSX.Element | null {
   if (cameraCount > 0) return null
+  if (!canEdit()) {
+    return (
+      <EmptyState
+        icon={<CameraOffIcon />}
+        title="No streams"
+        hint="An Editor device can add cameras on the Streams screen."
+      />
+    )
+  }
   return (
     <EmptyState
       icon={<CameraOffIcon />}
@@ -325,6 +335,9 @@ function noStreams(cameraCount: number, onOpenStreams: () => void): JSX.Element 
     />
   )
 }
+
+/** DEV-2: a View-only device cannot set up or connect, so it is only told who can. */
+const VIEWER_SETUP_HINT = 'Live video shows here once an Editor device has set up OverWatch.'
 
 /** Protect mode: the setup and no-cameras states, by the camera list's own rules (header). */
 function consoleNotReady(
@@ -336,6 +349,9 @@ function consoleNotReady(
   if (connection === null) return <EmptyState busy title="Reading the console status…" />
   const gaps = setupGaps(connection.protect)
   const body = cameraListBody(cameraCount, gaps)
+  if (body === 'setup' && !canEdit()) {
+    return <EmptyState icon={<GearIcon />} title="Not set up yet" hint={VIEWER_SETUP_HINT} />
+  }
   if (body === 'setup') {
     const steps = setupChecklist(connection.protect)
     const open = openSetupSteps(steps)
@@ -357,6 +373,9 @@ function consoleNotReady(
     // CON-4: a launch connect opens on Live before the inventory has landed; "No cameras" with a
     // pointer to the Cameras screen would be a false setup prompt for that moment.
     return <EmptyState busy title="Connecting to the console…" />
+  }
+  if (body === 'empty' && !canEdit()) {
+    return <EmptyState icon={<CameraOffIcon />} title="No cameras" hint={VIEWER_SETUP_HINT} />
   }
   if (body === 'empty') {
     return (
@@ -390,6 +409,15 @@ function NoViews({ cameraIds }: { readonly cameraIds: readonly string[] }): JSX.
           setError(result.error.message)
         }
       })
+  }
+  if (!canEdit()) {
+    return (
+      <EmptyState
+        icon={<GridIcon />}
+        title="No Views yet"
+        hint="A View is a grid of cameras. An Editor device can create one."
+      />
+    )
   }
   return (
     <EmptyState

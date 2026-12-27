@@ -1,0 +1,62 @@
+# OverWatch Server on one computer: Docker Engine (Raspberry Pi) or Docker Desktop (Windows, Mac).
+#
+#   1. cp .env.example .env, and set OVERWATCH_HOSTS in it.
+#   2. Create the key, once, in this folder:
+#        macOS, Linux:  (umask 077; set -C; head -c 32 /dev/urandom | base64 > overwatch_key)
+#        PowerShell:    $b = [byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); New-Item overwatch_key -ItemType File -Value ([Convert]::ToBase64String($b))
+#      Neither replaces a key that is already there. Without its key, the saved API key, tokens and
+#      certificates in /data cannot be read again: keep a copy, away from any copy of /data.
+#   3. docker compose up -d --build, then `docker compose logs` shows the setup code.
+#
+# Who can read the key: Compose mounts a file secret as it is on the host (it ignores uid, gid and
+# mode for these), and the server runs as uid 1000, not root.
+#   - Raspberry Pi and other Linux: the file must belong to uid 1000 and stay private (0600). The
+#     first user on Raspberry Pi OS is uid 1000, so the command above is enough. If `id -u` prints
+#     anything else, also run: sudo chown 1000 overwatch_key
+#     That is better than making the key readable by every user of the computer.
+#   - Docker Desktop: its file sharing lets the container's user read the files its own user can,
+#     so nothing more is needed.
+name: overwatch
+
+services:
+  overwatch:
+    image: ${OVERWATCH_IMAGE:-overwatch-server:local}
+    build:
+      context: ..
+    ports:
+      - '${OVERWATCH_HTTPS_PORT:-443}:8443'
+    environment:
+      OVERWATCH_HOSTS: ${OVERWATCH_HOSTS:?Set OVERWATCH_HOSTS in the .env file next to compose.yml}
+      # Only for the address the server prints at start.
+      OVERWATCH_PUBLIC_PORT: ${OVERWATCH_HTTPS_PORT:-443}
+    volumes:
+      # A named volume, not a host folder: it takes its owner from the image, so the server can
+      # write to it on every platform.
+      - data:/data
+    secrets:
+      - overwatch_key
+    # The server writes only to /data, and to /tmp, which is memory and empty at each start.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Reaps go2rtc and lsof processes, and passes SIGTERM on to the server.
+    init: true
+    restart: unless-stopped
+    # Time to close the video connections and stop go2rtc.
+    stop_grace_period: 15s
+    # Docker keeps logs forever by default, which fills a Raspberry Pi's card.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+volumes:
+  data:
+
+secrets:
+  overwatch_key:
+    file: ${OVERWATCH_KEY_PATH:-./overwatch_key}

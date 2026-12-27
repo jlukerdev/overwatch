@@ -9,7 +9,8 @@ This app is built and maintained by agents. Read `docs/SPEC.md` (how the app beh
 - **The Protect API contract lives in `docs/reference/protect-openapi-v7.3.74.json`.** Check it before calling any endpoint, and use the generated types.
 - **The Access API contract lives in `docs/reference/access-endpoints-v4.2.16.md`** (the door, lock-state and notification parts of Ubiquiti's official document, `docs/reference/access-api-reference-v4.2.16.pdf`). Check it before calling any Access endpoint. It is documented but not yet run against hardware (OS-1).
 - **Official Protect Integration API only.** Never use the private Protect API or username/password login.
-- **Secrets stay in main.** The renderer never sees API keys, tokens or RTSPS URLs. It only gets loopback go2rtc stream names/URLs.
+- **Secrets stay in the backend** (main, or OverWatch Server). The renderer never sees API keys, tokens or RTSPS URLs. It only gets loopback go2rtc stream names/URLs, or on the server the path of its video proxy.
+- **OverWatch Server (`src/server`):** every new IPC channel gets its roles in `src/server/policy.ts`. Nothing but the page, pairing, `/ca.crt` and `/healthz` answers an unpaired browser. No setup code, pairing code, session token or go2rtc error text in a log or an answer.
 - Never disable TLS verification globally. Use the pinned agent in `src/core/tls/`.
 - go2rtc listens on `127.0.0.1` only.
 - Validate every IPC payload with the zod schemas in `src/shared/ipc.ts`.

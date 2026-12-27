@@ -1,5 +1,7 @@
 # Lint, format, typecheck + build and unit tests on every pull request and every push to main.
 # The e2e smoke test (tests/e2e) is left out: it needs a display (xvfb) on Linux.
+# In parallel, the OverWatch Server image is built for amd64 and smoke-tested (docker/smoke-test.sh).
+# It is not published from here.
 name: CI
 
 on:
@@ -30,3 +32,19 @@ jobs:
       # `build` runs the typecheck first.
       - run: npm run build
       - run: npm test
+
+  server-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: overwatch-server:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - run: docker/smoke-test.sh overwatch-server:ci

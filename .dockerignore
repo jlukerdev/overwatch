@@ -1,0 +1,26 @@
+# The build context for the server image is an allow list: a new file (a secret, an export, a log)
+# stays out unless it is named here. The context is what `npm run build:server` reads, nothing else.
+*
+!package.json
+!package-lock.json
+!tsconfig*.json
+!vite.server.config.ts
+!vite.web.config.ts
+!electron.vite.config.ts
+!vitest.config.mts
+!scripts
+!src
+!resources/icons
+!docs/reference/protect-openapi-v7.3.74.json
+
+# Never, wherever they are.
+**/.env*
+**/node_modules
+**/.DS_Store
+**/*.log
+**/*.pem
+**/*.key
+**/overwatch_key*
+scripts/spikes/output
+scripts/perf/output
+scripts/mock-access/.cert

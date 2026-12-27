@@ -11,6 +11,9 @@
 // {@link StreamHandle}. Anything richer than that would be a credential or an upstream URL in the
 // renderer's heap, where a compromised page or a devtools paste could read it.
 //
+// A browser on an OverWatch Server cannot reach that loopback port, so there the URL is the server's
+// own path `/stream/<name>` ({@link serverStreamPath}), which the server proxies to go2rtc.
+//
 // Two shapes:
 //   StreamHandle  — the answer to `ensureStream(cameraId, quality)` (src/shared/ipc.ts). One camera
 //                   at one quality, ready to attach a player to.
@@ -21,13 +24,16 @@ import { STREAM_QUALITIES, StreamQualitySchema, type StreamQuality } from './qua
 
 /**
  * go2rtc binds here and nowhere else (CLAUDE.md, SPEC §5.3). A constant rather than a literal in
- * three places, and the one value the ws URL below may ever contain: a handle pointing anywhere else
- * would mean the renderer is talking to something that is not our gateway.
+ * three places, and the one host the ws URL below may ever contain: a handle naming any other would
+ * mean the renderer is talking to something that is not our gateway.
  */
 export const LOOPBACK_HOST = '127.0.0.1'
 
-/** go2rtc's MSE-over-WebSocket endpoint. The only go2rtc path the renderer ever opens. */
+/** go2rtc's MSE-over-WebSocket endpoint. The only go2rtc path the desktop renderer ever opens. */
 export const GO2RTC_WS_PATH = '/api/ws'
+
+/** Where an OverWatch Server proxies that endpoint, one path per stream (./server.ts). */
+export const SERVER_STREAM_PATH_PREFIX = '/stream/'
 
 /**
  * Separator in `<cameraId>_<quality>` (ARCHITECTURE §2 rule 3). Protect camera ids are 24 hex
@@ -120,6 +126,14 @@ export function go2rtcWsUrl(port: number, name: string): string {
 }
 
 /**
+ * The same stream as an OverWatch Server's browser reaches it: a path on the page's own origin, with
+ * no host, port or scheme, so it can only ever lead back to the server the page came from.
+ */
+export function serverStreamPath(name: string): string {
+  return `${SERVER_STREAM_PATH_PREFIX}${encodeURIComponent(name)}`
+}
+
+/**
  * Everything the renderer needs to play one camera at one quality, and nothing else.
  *
  * `cameraId` and `quality` are echoed back rather than left to the caller to remember: a player
@@ -129,7 +143,8 @@ export function go2rtcWsUrl(port: number, name: string): string {
  * QUAL-8) — it is a stream source the user never picks from the quality picker.
  *
  * The `.check()` below ties the fields together: `name` must be exactly `<cameraId>_<quality>` and
- * `wsUrl` exactly what {@link go2rtcWsUrl} builds from `port` and `name`. A handle whose parts
+ * `wsUrl` exactly what {@link go2rtcWsUrl} builds from `port` and `name` (the desktop) or what
+ * {@link serverStreamPath} builds from `name` (an OverWatch Server's browser). A handle whose parts
  * disagree is how a player ends up attached to another camera's stream, and both ends of the bridge
  * parse with this schema (src/shared/ipc.ts), so neither can produce or accept one.
  */
@@ -141,7 +156,10 @@ export const StreamHandleSchema = z
     name: StreamNameSchema,
     /** go2rtc's loopback API port for the current {@link StreamEpochSchema epoch}. */
     port: StreamPortSchema,
-    /** `ws://127.0.0.1:<port>/api/ws?src=<name>`, built in main. Attach to it as it is. */
+    /**
+     * `ws://127.0.0.1:<port>/api/ws?src=<name>`, built in main, or `/stream/<name>` from an
+     * OverWatch Server. Attach to it as it is.
+     */
     wsUrl: z.string(),
     epoch: StreamEpochSchema,
   })
@@ -158,19 +176,18 @@ export const StreamHandleSchema = z
       })
       return
     }
-    const expectedUrl = go2rtcWsUrl(port, name)
-    if (wsUrl !== expectedUrl) {
+    if (wsUrl !== go2rtcWsUrl(port, name) && wsUrl !== serverStreamPath(name)) {
       ctx.issues.push({
         code: 'custom',
         input: wsUrl,
         path: ['wsUrl'],
-        message: 'wsUrl must be the loopback go2rtc URL for this port and name',
+        message: 'wsUrl must be the loopback go2rtc URL or the server stream path for this name',
       })
     }
   })
 export type StreamHandle = z.infer<typeof StreamHandleSchema>
 
-/** Builds a valid handle. Main's only way of making one, and the one the schema above accepts. */
+/** Builds a valid loopback handle. The core's only way of making one, on the desktop and a server. */
 export function streamHandle(input: {
   cameraId: string
   quality: StreamQuality
@@ -186,6 +203,14 @@ export function streamHandle(input: {
     wsUrl: go2rtcWsUrl(input.port, name),
     epoch: input.epoch,
   }
+}
+
+/**
+ * A handle as an OverWatch Server sends it to a browser. `port` and `epoch` stay: the browser cannot
+ * use the port, but {@link isHandleCurrent} compares both with the {@link StreamRuntime} it is told.
+ */
+export function serverStreamHandle(handle: StreamHandle): StreamHandle {
+  return { ...handle, wsUrl: serverStreamPath(handle.name) }
 }
 
 /**

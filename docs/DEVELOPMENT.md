@@ -8,6 +8,7 @@ Notes for working on OverWatch (internal name: View Protect). Coding agents star
 
 ```
 view-protect/
+├─ Dockerfile, docker/        the OverWatch Server image, its compose file and smoke test
 ├─ docs/                      spec, architecture, feature tracking (versions/), perf results, API references
 ├─ resources/
 │  ├─ bin/<platform>-<arch>/  go2rtc binaries (gitignored; npm run fetch:go2rtc)
@@ -15,6 +16,8 @@ view-protect/
 ├─ scripts/                   go2rtc fetch, type generation, icons, perf harness, Access mock, spikes
 ├─ src/
 │  ├─ core/                   the backend, no Electron: owns all secrets and network access
+│  ├─ server/                 OverWatch Server: hosts the backend for browsers (HTTPS, pairing, video proxy)
+│  ├─ web/                    the server's browser client, around the same renderer
 │  ├─ main/                   Electron main process: hosts the backend, window, menus
 │  ├─ preload/                typed contextBridge API
 │  ├─ shared/                 IPC contract + domain models (main ⇄ renderer)
@@ -28,6 +31,7 @@ view-protect/
 |---|---|
 | `npm run dev` | Run the app with hot reload |
 | `npm run build` | Typecheck and build to `out/` |
+| `npm run build:server` | Typecheck and build OverWatch Server to `out-server/` (see [OverWatch Server](#overwatch-server)) |
 | `npm run lint` · `npm run format:check` · `npm test` | Checks that must pass before a PR |
 | `npm run dist` | Fetch every go2rtc target, build, and package the installers for this OS (see [Installers](#installers)) |
 | `npm run dist:mac` · `npm run dist:win` · `npm run dist:all` | The same for macOS only (arm64 + x64 DMGs), Windows only (x64 NSIS), or all three |
@@ -55,7 +59,7 @@ Copy only `config.json`, not `secrets.bin`, and enter the API key (and Access to
 `npm run fetch:go2rtc` downloads the pinned go2rtc release for this machine into `resources/bin/<platform>-<arch>/`. The macOS and Windows releases are zips, extracted with the system `tar` (bsdtar: built into macOS and Windows 10+; on Linux install `libarchive-tools`); the Linux release is a bare binary, used as downloaded. Either way the download's SHA-256 is checked against `scripts/go2rtc.manifest.json` before anything is installed. It skips a target that is already installed and unchanged.
 
 Options (after `--`):
-- `--all`: every target (darwin-arm64, darwin-x64, win32-x64, win32-arm64, linux-arm64), in parallel
+- `--all`: every target (darwin-arm64, darwin-x64, win32-x64, win32-arm64, linux-arm64, linux-x64), in parallel. linux-x64 is only for the server image; no installer contains it
 - `--target <platform>-<arch>`: one target; repeatable
 - `--force`: download again
 
@@ -80,11 +84,50 @@ On Windows, if the binary is in use, quit OverWatch (and any go2rtc) first.
 - **Check a build.** `codesign --verify --deep --strict dist/mac-arm64/OverWatch.app` should print nothing. To launch a packaged build from a terminal started by VS Code or Claude Code, unset `ELECTRON_RUN_AS_NODE` first (`env -u ELECTRON_RUN_AS_NODE dist/mac-arm64/OverWatch.app/Contents/MacOS/OverWatch --user-data-dir=<empty dir>`), or it starts as plain Node and says "bad option".
 - **Upgrade check.** Part of every version's release check. Install the new build over an older one: Views and settings are kept, because the `userData` folder name never changes (`src/main/branding.ts`).
 
+## OverWatch Server
+
+The backend in `src/core` hosted by Node instead of Electron, for browsers on the LAN ([v2.0.0](versions/v2.0.0.md)). `npm run build:server` writes `out-server/web/` (the browser client) and `out-server/server/index.js` (one bundle that needs no `node_modules`).
+
+| Variable | Default | What it is |
+|---|---|---|
+| `OVERWATCH_HOSTS` | none, required | Names and addresses devices use, comma separated, main one first. Any other name is refused |
+| `OVERWATCH_KEY_FILE` | `/run/secrets/overwatch_key` | The key file: one line of random text, at least 32 characters. The server does not start without it |
+| `OVERWATCH_DATA_DIR` | `/data` | Config, devices, secrets, certificates and logs |
+| `OVERWATCH_PORT` | `8443` | HTTPS port |
+| `OVERWATCH_PUBLIC_PORT` | `443` | The port devices use, for the addresses the server prints |
+| `OVERWATCH_WEB_DIR`, `OVERWATCH_GO2RTC` | next to the bundle, as laid out in the image | The browser client's folder and the go2rtc binary |
+
+**Without Docker** (macOS or Linux; `<go2rtc>` is `resources/bin/<platform>-<arch>/go2rtc`):
+
+```bash
+npm run fetch:go2rtc && npm run build:server
+mkdir -p ~/.overwatch-dev
+(umask 077; set -C; head -c 32 /dev/urandom | base64 > ~/.overwatch-dev/key)
+OVERWATCH_HOSTS=localhost OVERWATCH_KEY_FILE=~/.overwatch-dev/key OVERWATCH_DATA_DIR=~/.overwatch-dev/data \
+  OVERWATCH_WEB_DIR=out-server/web OVERWATCH_GO2RTC=<go2rtc> node out-server/server/index.js
+```
+
+Open `https://localhost:8443` and enter the setup code from the terminal. The certificate comes from the server's own new authority, so the browser warns until that is trusted.
+
+**In Docker:** in `docker/`, copy `.env.example` to `.env`, set `OVERWATCH_HOSTS` and create the key. The key commands for macOS/Linux and PowerShell, and who must own the file, are at the top of `docker/compose.yml`.
+
+```bash
+docker compose up -d --build         # build and start, https on port 443 (OVERWATCH_HTTPS_PORT changes it)
+docker compose logs                  # the setup code, on first start
+docker compose exec overwatch node /app/server/index.js setup-code    # a new setup code
+docker compose down                  # stop; the data volume stays (adding -v deletes it)
+```
+
+- **Smoke test.** `docker/smoke-test.sh <image>` starts an image with a throwaway key and volume, checks it (healthy, not root, read-only, refuses an unpaired browser, keeps `/data`, stops in time) and removes everything it made. CI runs it.
+- **The other CPU.** `docker buildx build --platform linux/amd64 -t overwatch-server:amd64 .` on an Apple silicon Mac, or `linux/arm64` on a PC. Only the last stage is emulated.
+- **What gets into the image.** `.dockerignore` is an allow list, so a new root file the server build needs must be added there.
+- **Updating Node.** The three `FROM` lines in `Dockerfile` pin one digest; change them together.
+
 ## CI, Releases and Pages
 
 GitHub Actions in `.github/workflows/`:
 
-- **`ci.yml`** runs on every pull request and every push to `main`: `npm ci`, lint, `format:check`, `build` (with the typecheck) and `npm test`, on Ubuntu. The e2e smoke test is not run.
+- **`ci.yml`** runs on every pull request and every push to `main`: `npm ci`, lint, `format:check`, `build` (with the typecheck) and `npm test`, on Ubuntu. The e2e smoke test is not run. In parallel it builds the amd64 server image and runs `docker/smoke-test.sh` on it; nothing is published.
 - **`release.yml`** builds the DMGs and the `.exe` on one `macos-latest` runner with `npm run dist:all`, and the Raspberry Pi `.deb` on an `ubuntu-latest` runner with `npm run dist:linux`, then publishes a GitHub Release with all four and a `SHA256SUMS.txt`.
   - **Every push to `main`** (and a manual run on `main`) makes a prerelease `v<package.json version>-main.<run number>`, e.g. `v1.0.2-main.14`. Once `v<package.json version>` has been released, main builds take the next patch instead (`v1.0.3-main.15`), so they sort after the stable release. The workflow sets `package.json` to that version on the runner before building, so the installer file names and every in-app version (Settings foot, About) carry it. Prereleases never become the repo's *Latest* release.
   - **A stable release** comes from a pushed tag that equals `v<package.json version>`. After the version's last PR is merged (it sets `package.json`): `git tag v1.0.3 && git push origin v1.0.3`. A tag that does not match `package.json` fails the build.

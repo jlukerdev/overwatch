@@ -11,12 +11,15 @@
   },
   "include": [
     "src/core/**/*",
+    "src/server/**/*",
     "src/main/**/*",
     "src/preload/**/*",
     "src/shared/**/*",
     "tests/unit/**/*",
     "scripts/**/*.ts",
     "electron.vite.config.ts",
+    "vite.server.config.ts",
+    "vite.web.config.ts",
     "vitest.config.mts"
   ],
   // Browser code with its own tsconfig (DOM lib): npm run typecheck:spike.

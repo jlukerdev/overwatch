@@ -1,6 +1,7 @@
 node_modules/
 out/
 dist/
+out-server/
 resources/bin/
 .env.local
 *.log

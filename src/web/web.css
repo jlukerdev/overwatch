@@ -1,0 +1,57 @@
+/* The pairing page (./PairingPage.tsx). Everything else is src/renderer/src/styles.css. */
+
+/* Stands in for #root when the app has it (boot.tsx). */
+.webRoot {
+  height: 100%;
+}
+
+/* The page itself never scrolls (styles.css), so this does when a keyboard covers half of it. */
+.webPage {
+  overflow-y: auto;
+}
+
+/* `margin: auto` rather than centring on the parent, so a box taller than the page can scroll. */
+.webPage__box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  width: min(26rem, 100%);
+  margin: auto;
+  padding: 1.5rem 1rem;
+}
+
+.webPage__card {
+  width: 100%;
+  padding: 1.5rem;
+}
+
+.webPage__title {
+  font-size: var(--font-lg);
+}
+
+.webPage__line {
+  margin: 0;
+}
+
+/* --font-lg is over 16 px, below which iPadOS zooms the page into a focused field. */
+.webPage__input {
+  min-height: 3rem;
+  padding: 0.3rem 0.75rem;
+  font-size: var(--font-lg);
+}
+
+.webPage__code {
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.webPage__submit {
+  width: 100%;
+  min-height: 3rem;
+  margin-top: 0.25rem;
+}
+
+.webPage__outcome {
+  margin-top: 0.75rem;
+}

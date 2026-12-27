@@ -226,3 +226,75 @@
 .settings__keystore .card__title {
   color: var(--error);
 }
+
+/* --- Devices (DEV-1/2, ./DevicesCard): only on an OverWatch Server ----------------------------- */
+
+.devices__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.devices__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.devices__item:last-child {
+  padding-bottom: 0;
+}
+
+.devices__text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.devices__name {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.devices__actions {
+  flex-wrap: wrap;
+}
+
+.devices__rename {
+  flex: 1;
+}
+
+/* Pairing: the role choice, then the code. */
+.devices__pair {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin: 0.25rem 0 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+}
+
+.devices__pair .choiceCards {
+  width: 100%;
+}
+
+.devices__line {
+  margin: 0;
+}
+
+/* Read across a room and typed on another device. */
+.devices__code {
+  margin: 0;
+  font-size: var(--font-xl);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  word-break: normal;
+}

@@ -36,11 +36,16 @@
 // one line pointing to the Streams screen, and the version. Every UniFi setting — the whole Console
 // group with its certificates and connection — is not drawn at all, so nothing here can make a
 // Protect or Access call (MODE-4).
+//
+// **On an OverWatch Server** (DEV-1/2) the paired devices come after the mode, above the long Console
+// form (./DevicesCard), and a View-only device gets one short card in place of all of it.
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
 import type { AccessProbe, IpcError, IpcSecretKey, ProtectProbe, Settings } from '@shared/ipc'
+import { canEdit, serverApi } from '../../state/access'
 import { useAppStore } from '../../state/appStore'
 import { AlertIcon, CameraIcon, CheckIcon, PlugIcon, PulseIcon, TrashIcon } from '../../ui/icons'
 import { CertificateCard } from './CertificateCard'
+import { DevicesCard, ViewerCard } from './DevicesCard'
 import { ModePicker } from './ModePicker'
 import { StatusLine, type StatusKind } from '../../ui/StatusLine'
 import {
@@ -79,12 +84,23 @@ export function SettingsPage({ onOpenStreams }: SettingsPageProps): JSX.Element 
     )
   }
 
+  const server = serverApi()
+  if (server !== null && !canEdit()) {
+    return (
+      <div className="settings">
+        <ViewerCard server={server} />
+        <AppVersion />
+      </div>
+    )
+  }
+
   return (
     <div className="settings">
       <ModePicker
         mode={settings.mode}
         unsavedConsole={settings.mode === 'protect' && consoleUnsaved}
       />
+      {server === null ? null : <DevicesCard server={server} />}
       {keystoreAvailable ? null : <KeystoreWarning mode={settings.mode} />}
       {keystoreAvailable && keystorePlainText ? (
         <KeystorePlainTextWarning mode={settings.mode} />

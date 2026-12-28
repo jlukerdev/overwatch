@@ -19,7 +19,8 @@
 // main to stop reading (`watchDoorsScreen(false)`, features/doors/useDoorsScreenWatch.ts).
 //
 // The connection indicator lives in the header, outside the switch: CON-5 asks for it to be visible
-// at all times, not only on the Settings screen. Each badge is also a way into Settings.
+// at all times, not only on the Settings screen. Each badge is also a way into Settings, and on an
+// OverWatch Server to its Camera system tab, even from another tab of Settings (`openSettings`).
 //
 // **Settings** (P5.8) is not a nav tab: it holds the mode choice and the console connection, and is
 // opened by the gear button at the header's very end, after the badges. That button goes through the same `go`,
@@ -52,7 +53,7 @@
 // switch was made. A mode switch also closes the View editor and ends focus mode, since each mode
 // has its own Views (MODE-4). The first load's mode is not a switch: a remembered focus mode
 // survives a launch in RTSP mode.
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import { CameraList } from './features/cameras/CameraList'
 import { DoorsScreen } from './features/doors/DoorsScreen'
 import { LiveScreen } from './features/grid/LiveScreen'
@@ -111,6 +112,9 @@ export function App(): JSX.Element {
   const [fullScreen, setFullScreen] = useFullScreen()
 
   const [screen, setScreen] = useState<Screen | null>(null)
+  // How often a badge or an "Open settings" asked for the connection settings (`openSettings`).
+  const [systemRequests, setSystemRequests] = useState(0)
+  const body = useRef<HTMLElement>(null)
   // The id of the View the editor is on, or `null` when not editing (see the header).
   const [editingViewId, setEditingViewId] = useState<string | null>(null)
   // VIEW-4: a perf run neither reads nor writes the remembered focus mode (header).
@@ -185,6 +189,14 @@ export function App(): JSX.Element {
     })
   }
 
+  /** Settings, at the connection: `go` alone does nothing when another tab of Settings is open. */
+  const openSettings = (): void => {
+    setSystemRequests((count) => count + 1)
+    // Already there: `go` does nothing, so the body keeps the other tab's scroll position.
+    if (current === 'settings') body.current?.scrollTo(0, 0)
+    go('settings')
+  }
+
   /** Opens or closes the View editor; opening it ends focus mode. */
   const setEditing = (id: string | null): void => {
     setEditingViewId(id)
@@ -252,11 +264,7 @@ export function App(): JSX.Element {
               )
             })}
           </nav>
-          <ConnectionBadge
-            onOpenSettings={() => {
-              go('settings')
-            }}
-          />
+          <ConnectionBadge onOpenSettings={openSettings} />
           {/* WIN-2: follows the window's real state, whoever changed it. */}
           <button
             type="button"
@@ -295,21 +303,14 @@ export function App(): JSX.Element {
       {/* Keyed by screen, so each screen opens scrolled to the top rather than where the last one
           was left (Settings scrolls with the body since P5.8). */}
       <main
+        ref={body}
         key={current}
         className={current === 'grid' ? 'app__body app__body--fill' : 'app__body'}
       >
         {current === 'cameras' ? (
-          <CameraList
-            onOpenSettings={() => {
-              go('settings')
-            }}
-          />
+          <CameraList onOpenSettings={openSettings} />
         ) : current === 'doors' ? (
-          <DoorsScreen
-            onOpenSettings={() => {
-              go('settings')
-            }}
-          />
+          <DoorsScreen onOpenSettings={openSettings} />
         ) : current === 'streams' ? (
           <StreamsScreen />
         ) : current === 'grid' ? (
@@ -322,9 +323,7 @@ export function App(): JSX.Element {
             onExitFullScreen={() => {
               setFullScreen(false)
             }}
-            onOpenSettings={() => {
-              go('settings')
-            }}
+            onOpenSettings={openSettings}
             onOpenCameras={() => {
               // RTSP mode has no Cameras screen: its cameras are the Streams screen's (MODE-3).
               go(mode === 'rtsp' ? 'streams' : 'cameras')
@@ -332,6 +331,7 @@ export function App(): JSX.Element {
           />
         ) : (
           <SettingsPage
+            systemRequests={systemRequests}
             onOpenStreams={() => {
               go('streams')
             }}

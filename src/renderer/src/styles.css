@@ -1006,6 +1006,60 @@ body,
   opacity: 0.55;
 }
 
+/* --- tabs (ui/Tabs.tsx) --------------------------------------------------------------------------
+ * Equal tabs across the width, or `.tabs--start`; the open one is underlined in the accent colour.
+ * The panels are the feature's; one with a `display` of its own needs a `[hidden]` rule.
+ */
+.tabs {
+  display: flex;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.tabs__tab {
+  flex: 1 1 0;
+  min-height: 2.4rem;
+  padding: 0 0.5rem;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.tabs__tab:hover {
+  background: var(--hover-tint);
+  color: var(--fg);
+}
+
+.tabs__tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.tabs__tab[aria-selected='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--fg);
+}
+
+/* As wide as their text, from the left; a label wraps before the row outgrows a narrow screen. */
+.tabs--start > .tabs__tab {
+  flex: 0 1 auto;
+  padding: 0 0.75rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabs__tab {
+    transition: none;
+  }
+}
+
 /* --- settings bar (ui/SettingsBar.tsx) -----------------------------------------------------------
  * A screen's own settings, collapsible: the Doors screen's polling, the Cameras screen's stream
  * qualities. It is the first child of a screen with the `--screen-pad-*` padding and a 1rem flex

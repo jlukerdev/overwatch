@@ -2,8 +2,7 @@
 // (src/renderer/src/features/viewEditor/editorTabs.ts, editorThumbnails.ts `paletteSnapshots`,
 // viewEditorHelpers.ts `toolbarTitles`, CellActions.tsx `selectionCaption`, `focusAfterAction`).
 //
-// What these tests protect: the arrow keys walk the View | Cell tabs and wrap; every change to a
-// non-empty selection brings the Cell tab forward, while the same selection or a cleared one leaves
+// What these tests protect: every change to a non-empty selection brings the Cell tab forward, while the same selection or a cleared one leaves
 // the tab where the user put it (F1.0.2-2); the palette draws a thumbnail only from what the cache
 // already holds, for a camera that can have one; a cell action that cannot act on the selection
 // says why, under a caption counting the selected cells; and the View tab's Display and Quality
@@ -12,10 +11,8 @@ import type { Camera } from '@shared/ipc'
 import { describe, expect, it } from 'vitest'
 import type { ThumbnailEntry } from '../../src/renderer/src/state/camerasStore'
 import {
-  EDITOR_TABS,
   INITIAL_GROUPS,
   tabAfterSelect,
-  tabForKey,
   toggleGroup,
 } from '../../src/renderer/src/features/viewEditor/editorTabs'
 import {
@@ -46,30 +43,6 @@ function camera(overrides: Partial<Camera> & { id: string }): Camera {
 function ready(byte: number): ThumbnailEntry {
   return { status: 'ready', bytes: new Uint8Array([byte]), mimeType: 'image/jpeg', capturedAt: 1 }
 }
-
-describe('tabForKey', () => {
-  it('lists View before Cell', () => {
-    expect(EDITOR_TABS).toEqual(['view', 'cell'])
-  })
-
-  it('steps right and left, wrapping at both ends', () => {
-    expect(tabForKey('view', 'ArrowRight')).toBe('cell')
-    expect(tabForKey('cell', 'ArrowRight')).toBe('view')
-    expect(tabForKey('cell', 'ArrowLeft')).toBe('view')
-    expect(tabForKey('view', 'ArrowLeft')).toBe('cell')
-  })
-
-  it('jumps to the first and last tab on Home and End', () => {
-    expect(tabForKey('cell', 'Home')).toBe('view')
-    expect(tabForKey('view', 'End')).toBe('cell')
-  })
-
-  it('leaves every other key alone', () => {
-    for (const key of ['ArrowDown', 'ArrowUp', 'Enter', ' ', 'Tab', 'a']) {
-      expect(tabForKey('view', key)).toBeNull()
-    }
-  })
-})
 
 describe('tabAfterSelect (F1.0.2-2)', () => {
   const at = (col: number, row: number, colSpan = 1, rowSpan = 1) => ({

@@ -54,7 +54,7 @@
 // from and fetched into the cache the Cameras tab shares (state/thumbnailsStore); which image and
 // what to fetch are ./editorThumbnails.
 // So does each palette entry, from the same cache, without fetching anything for it.
-// The subcomponents (EditorCanvas, EditorSettings, EditorTabList, CellInspector, CameraPalette)
+// The subcomponents (EditorCanvas, EditorSettings, ui/Tabs, CellInspector, CameraPalette)
 // only turn events into calls; the decisions are in ./editorModel, ./editorThumbnails,
 // ./editorTabs and ./viewEditorHelpers, pure and tested.
 import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
@@ -109,9 +109,11 @@ import { ViewGroupSection } from '../viewSwitcher/ViewGroupSection'
 import { viewItemName } from '../viewSwitcher/switcherPrefs'
 import { isTextEntryTarget, keyEventTarget } from '../viewSwitcher/viewShortcut'
 import { StatusLine } from '../../ui/StatusLine'
+import { tabId, tabPanelId, Tabs } from '../../ui/Tabs'
 import { EditorCanvas } from './EditorCanvas'
-import { editorPanelId, EditorTabList, editorTabId } from './EditorTabList'
 import {
+  EDITOR_TAB_LABELS,
+  EDITOR_TABS,
   INITIAL_GROUPS,
   tabAfterSelect,
   toggleGroup,
@@ -980,12 +982,19 @@ function DraftEditor({
       </div>
 
       <aside className="viewEditor__side">
-        <EditorTabList idPrefix={panelId} tab={tab} onChange={setTab} />
+        <Tabs
+          idPrefix={panelId}
+          label="View and cell settings"
+          tabs={EDITOR_TABS}
+          tabLabels={EDITOR_TAB_LABELS}
+          selected={tab}
+          onChange={setTab}
+        />
         <div
           className="viewEditor__tabPanel"
           role="tabpanel"
-          id={editorPanelId(panelId, 'view')}
-          aria-labelledby={editorTabId(panelId, 'view')}
+          id={tabPanelId(panelId, 'view')}
+          aria-labelledby={tabId(panelId, 'view')}
           hidden={tab !== 'view'}
         >
           <EditorViewSettings
@@ -999,8 +1008,8 @@ function DraftEditor({
         <div
           className="viewEditor__tabPanel"
           role="tabpanel"
-          id={editorPanelId(panelId, 'cell')}
-          aria-labelledby={editorTabId(panelId, 'cell')}
+          id={tabPanelId(panelId, 'cell')}
+          aria-labelledby={tabId(panelId, 'cell')}
           hidden={tab !== 'cell'}
         >
           <CellActions

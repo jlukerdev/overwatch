@@ -37,9 +37,13 @@
 // group with its certificates and connection — is not drawn at all, so nothing here can make a
 // Protect or Access call (MODE-4).
 //
-// **On an OverWatch Server** (DEV-1/2) the paired devices come after the mode, above the long Console
-// form (./DevicesCard), and a View-only device gets one short card in place of all of it.
-import { useEffect, useState, type JSX, type ReactNode } from 'react'
+// **On an OverWatch Server** an Editor gets three tabs (./settingsTabs): **Camera system**, which is
+// all of the above, **Devices** (DEV-2, ./DevicesCard) and **Import** (DEV-4, ./ImportCard), with the
+// version under each. All three panels stay mounted, so a change of tab keeps what was typed, a
+// pairing code on screen and an import's outcome. A View-only device gets one short card in place of
+// all of it. The desktop app has only the first part, so it shows no tabs.
+import { useEffect, useId, useState, type JSX, type ReactNode } from 'react'
+import type { ViewProtectServerApi } from '@shared/server'
 import type { AccessProbe, IpcError, IpcSecretKey, ProtectProbe, Settings } from '@shared/ipc'
 import { canEdit, doorsAvailable, serverApi } from '../../state/access'
 import { useAppStore } from '../../state/appStore'
@@ -49,6 +53,7 @@ import { ImportCard } from './ImportCard'
 import { DevicesCard, ViewerCard } from './DevicesCard'
 import { ModePicker } from './ModePicker'
 import { StatusLine, type StatusKind } from '../../ui/StatusLine'
+import { tabId, tabPanelId, Tabs } from '../../ui/Tabs'
 import {
   consoleDraftAfter,
   consoleDraftFrom,
@@ -61,14 +66,17 @@ import {
   type ConsoleDraft,
   type ConsoleFieldErrors,
 } from './settingsForm'
+import { SETTINGS_TAB_LABELS, SETTINGS_TABS, type SettingsTab } from './settingsTabs'
 import './settings.css'
 
 export interface SettingsPageProps {
   /** Opens the Streams screen (RTSP mode's pointer line). */
   readonly onOpenStreams: () => void
+  /** Goes up when something asks for the connection settings: brings Camera system forward. */
+  readonly systemRequests: number
 }
 
-export function SettingsPage({ onOpenStreams }: SettingsPageProps): JSX.Element {
+export function SettingsPage({ onOpenStreams, systemRequests }: SettingsPageProps): JSX.Element {
   const settings = useAppStore((s) => s.settings)
   const keystoreAvailable = useAppStore((s) => s.keystoreAvailable)
   const keystorePlainText = useAppStore((s) => s.keystorePlainText)
@@ -96,13 +104,12 @@ export function SettingsPage({ onOpenStreams }: SettingsPageProps): JSX.Element 
     )
   }
 
-  return (
-    <div className="settings">
+  const cameraSystem = (
+    <>
       <ModePicker
         mode={settings.mode}
         unsavedConsole={settings.mode === 'protect' && consoleUnsaved}
       />
-      {server === null ? null : <DevicesCard server={server} />}
       {keystoreAvailable ? null : <KeystoreWarning mode={settings.mode} />}
       {keystoreAvailable && keystorePlainText ? (
         <KeystorePlainTextWarning mode={settings.mode} />
@@ -119,14 +126,75 @@ export function SettingsPage({ onOpenStreams }: SettingsPageProps): JSX.Element 
           <ConnectionCard accessEnabled={settings.console.accessEnabled} />
         </ConsoleCard>
       )}
-      {server === null ? null : <ImportCard server={server} />}
+    </>
+  )
+
+  return (
+    <div className="settings">
+      {server === null ? (
+        cameraSystem
+      ) : (
+        <ServerTabs server={server} cameraSystem={cameraSystem} systemRequests={systemRequests} />
+      )}
       <AppVersion />
     </div>
   )
 }
 
+/** An Editor's Settings on an OverWatch Server: the tabs and their panels (see the header). */
+function ServerTabs({
+  server,
+  cameraSystem,
+  systemRequests,
+}: {
+  readonly server: ViewProtectServerApi
+  readonly cameraSystem: ReactNode
+  readonly systemRequests: number
+}): JSX.Element {
+  const idPrefix = useId()
+  const [tab, setTab] = useState<SettingsTab>('system')
+  // A header badge pressed while another tab is open. Adjusted during render, as in App.tsx.
+  const [requestsSeen, setRequestsSeen] = useState(systemRequests)
+  if (systemRequests !== requestsSeen) {
+    setRequestsSeen(systemRequests)
+    setTab('system')
+  }
+
+  const panels: Readonly<Record<SettingsTab, ReactNode>> = {
+    system: cameraSystem,
+    devices: <DevicesCard server={server} />,
+    import: <ImportCard server={server} />,
+  }
+
+  return (
+    <>
+      <Tabs
+        idPrefix={idPrefix}
+        label="Settings sections"
+        tabs={SETTINGS_TABS}
+        tabLabels={SETTINGS_TAB_LABELS}
+        selected={tab}
+        onChange={setTab}
+        align="start"
+      />
+      {SETTINGS_TABS.map((id) => (
+        <div
+          key={id}
+          className="settings__panel"
+          role="tabpanel"
+          id={tabPanelId(idPrefix, id)}
+          aria-labelledby={tabId(idPrefix, id)}
+          hidden={id !== tab}
+        >
+          {panels[id]}
+        </div>
+      ))}
+    </>
+  )
+}
+
 /** MODE-3: in RTSP mode the cameras are set up on the Streams screen, not here. */
-function StreamsPointer({ onOpenStreams }: SettingsPageProps): JSX.Element {
+function StreamsPointer({ onOpenStreams }: Pick<SettingsPageProps, 'onOpenStreams'>): JSX.Element {
   return (
     <div className="row settings__streams">
       <p className="settings__streamsText">

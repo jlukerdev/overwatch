@@ -3,7 +3,8 @@
 // draws the camera-off icon and the label ("Camera not found (<id>)" / "No package camera (<name>)")
 // centred on an empty cell — the same composition as a player with no picture (player/NoPicture, CAM-3),
 // scaling with the cell the same way — asks for no stream, and is not fillable — there is nothing to
-// enlarge, so in the grid it has no click handler at all.
+// enlarge, so in the grid a click does nothing, and a tap only shows or hides its controls
+// (./useCellTaps).
 //
 // **In a multi-camera cell it keeps the position and next / previous** (P4.3; CELL-2, CELL-3). The
 // scheduler runs over the View's `cameraIds` as stored, so a missing camera takes its turn here; in
@@ -25,14 +26,15 @@
 //
 // Memoised on primitives and the grid's stable `onStep`, like `<Cell>`: the slot list is rebuilt on
 // every camera-state push.
-import { memo, type JSX } from 'react'
+import { memo, useRef, type JSX } from 'react'
 import { NoPicture } from '../../player/NoPicture'
 import { toFillClick, type FillClickEvent } from '../fill/fillMode'
 import { BackToGridButton } from './BackToGridButton'
-import { CellOverlay } from './CellOverlay'
+import { CellOverlay, type CellOverlayHandle } from './CellOverlay'
 import { CellStepControls } from './CellStepControls'
 import { showsStepControls } from './cellPosition'
 import type { StepDirection } from './schedulerSet'
+import { useCellTaps } from './useCellTaps'
 
 export interface MissingCellProps {
   /** The grid slot (`GridSlot.key`), handed back with each step. */
@@ -50,7 +52,7 @@ export interface MissingCellProps {
   /** FILL-1's back control. Stable. */
   readonly onBack: () => void
   /**
-   * The grid's cell-click handler, wired only while `filled` (header), so a plain double-click
+   * The grid's cell-click handler, called only while `filled` (header), so a plain double-click
    * leaves fill. Stable.
    */
   readonly onClickEvent: (slotKey: string, filled: boolean, event: FillClickEvent) => void
@@ -70,30 +72,20 @@ export const MissingCell = memo(function MissingCell({
   onClickEvent,
   onStep,
 }: MissingCellProps): JSX.Element {
+  const overlayRef = useRef<CellOverlayHandle | null>(null)
+  const taps = useCellTaps(overlayRef, (event, type) => {
+    // In the grid a click here is nobody's (header).
+    if (!filled) return
+    onClickEvent(slotKey, true, toFillClick(event, type))
+    if (type === 'doubletap') overlayRef.current?.hide()
+  })
   return (
-    // Still `gridCell--empty`, because nothing streams here. Click handlers only while filled
-    // (header): in the grid a click here is nobody's.
-    <div
-      className="gridCell gridCell--empty gridCell--missing"
-      onClick={
-        filled
-          ? (event) => {
-              onClickEvent(slotKey, true, toFillClick(event, 'click'))
-            }
-          : undefined
-      }
-      onDoubleClick={
-        filled
-          ? (event) => {
-              onClickEvent(slotKey, true, toFillClick(event, 'dblclick'))
-            }
-          : undefined
-      }
-    >
+    // Still `gridCell--empty`, because nothing streams here.
+    <div className="gridCell gridCell--empty gridCell--missing" {...taps}>
       {/* The ref in the tooltip, as before: the label may be cut short, the ref never is. */}
       <NoPicture tone="offline" label={label} title={cameraRef} />
       {showsStepControls(cameraCount) ? (
-        <CellOverlay autoHideMs={overlayAutoHideMs}>
+        <CellOverlay ref={overlayRef} slotKey={slotKey} autoHideMs={overlayAutoHideMs}>
           {/* Back first while filled, then the position, as on a camera cell (Cell.tsx). */}
           {filled ? <BackToGridButton onBack={onBack} /> : null}
           <CellStepControls

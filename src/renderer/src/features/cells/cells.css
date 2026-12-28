@@ -205,7 +205,8 @@
 }
 
 /* A cell with no controls to offer (one camera, no picker) draws no slot, so no stray gap. */
-.cellOverlay__slot:empty {
+.cellOverlay__slot:empty,
+.cellOverlay:not(.cellOverlay--touch) .cellOverlay__slot:has(> .cellOverlay__fill:only-child) {
   display: none;
 }
 
@@ -213,6 +214,20 @@
 .cellOverlay--controlsShown .cellOverlay__slot > *,
 .cellOverlay--controlsShown .cellOverlay__badge {
   pointer-events: auto;
+}
+
+/*
+ * Just after a tap brought the strip up, for the length of a double-tap: the second tap is the cell's,
+ * not that of a control that has appeared under the finger (CellOverlay.tsx, "Touch").
+ */
+.cellOverlay--settling.cellOverlay--controlsShown .cellOverlay__slot > *,
+.cellOverlay--settling.cellOverlay--controlsShown .cellOverlay__badge {
+  pointer-events: none;
+}
+
+/* FILL-1's button for touch, where a tap does not fill: not drawn when a mouse has the strip up. */
+.cellOverlay:not(.cellOverlay--touch) .cellOverlay__fill {
+  display: none;
 }
 
 /*
@@ -410,6 +425,20 @@
 
 .cellOverlay__select:not([data-quality]):hover {
   border-color: var(--chip-border-hover);
+}
+
+/*
+ * Touch as the main pointer: nothing to press is under 44 px, in the strip or in the bottom slot
+ * (features/door/door.css). A select's text is at least 16 px, or iOS zooms the page into it.
+ */
+@media (pointer: coarse) {
+  .cellOverlay {
+    --control-size: 44px;
+  }
+
+  .cellOverlay__select {
+    font-size: max(16px, var(--control-font));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

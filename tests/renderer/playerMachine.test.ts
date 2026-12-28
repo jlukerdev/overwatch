@@ -1268,6 +1268,51 @@ describe('the state the component renders from', () => {
   })
 })
 
+describe('a video the browser will not start by itself (rule 8)', () => {
+  const connecting = (): { step: PlayerStep; id: number } => {
+    const step = answer(next(start('low'), { type: 'sync', quality: 'low', camera: 'online' }))
+    return { step, id: attachedId(step) }
+  }
+
+  it('asks for a tap, without a retry, until the browser allows it', () => {
+    const { step, id } = connecting()
+    const blocked = next(step, { type: 'playBlocked', id, blocked: true })
+    expect(blocked.commands).toEqual([])
+    expect(blocked.state.placeholder).toEqual({ kind: 'tap-to-play' })
+    expect(placeholderText({ kind: 'tap-to-play' })).toBe('Tap to start video')
+    const tapped = next(blocked, { type: 'playBlocked', id, blocked: false })
+    expect(tapped.state.placeholder).toEqual({ kind: 'connecting' })
+    expect(next(tapped, { type: 'firstFrame', id }).state.placeholder).toBeNull()
+  })
+
+  it('forgets it with the layer', () => {
+    const { step, id } = connecting()
+    const blocked = next(step, { type: 'playBlocked', id, blocked: true })
+    const closed = next(blocked, { type: 'socketClosed', id })
+    expect(closed.state.placeholder?.kind).not.toBe('tap-to-play')
+    expect(next(closed, { type: 'playBlocked', id, blocked: true }).state).toEqual(closed.state)
+  })
+
+  it('keeps a moving picture during a swap, and drops a frozen one for the message', () => {
+    const playing = live('low')
+    const oldId = visibleLayerId(playing.state) ?? 0
+    const swapping = answer(next(playing, { type: 'sync', quality: 'high', camera: 'online' }))
+    const swapId = attachedId(swapping)
+    const kept = next(swapping, { type: 'playBlocked', id: swapId, blocked: true })
+    expect(kept.commands).toEqual([])
+    expect(kept.state.placeholder).toBeNull()
+    const lost = next(kept, { type: 'socketClosed', id: oldId })
+    expect(detachedIds(lost)).toEqual([oldId])
+    expect(lost.state.placeholder).toEqual({ kind: 'tap-to-play' })
+
+    const retrying = answer(next(live('low'), { type: 'socketClosed', id: oldId }))
+    const retryId = attachedId(retrying)
+    const dropped = next(retrying, { type: 'playBlocked', id: retryId, blocked: true })
+    expect(detachedIds(dropped)).toEqual([oldId])
+    expect(dropped.state.placeholder).toEqual({ kind: 'tap-to-play' })
+  })
+})
+
 function assertNoPlaceholderOverVideo(state: PlayerState): void {
   if (visibleLayerId(state) !== null) expect(state.placeholder).toBeNull()
 }

@@ -196,7 +196,7 @@ describe('overlayVisibility: the two booleans', () => {
     for (const hovered of [false, true]) {
       for (const focusWithin of [false, true]) {
         for (const hideAt of [null, 5]) {
-          const state: OverlayVisibilityState = { hovered, focusWithin, hideAt }
+          const state: OverlayVisibilityState = { hovered, focusWithin, hideAt, touch: false }
           expect(overlayView(state)).toEqual({
             controlsShown: isControlsShown(state),
             cursorHidden: isCursorHidden(state),
@@ -270,5 +270,41 @@ describe('overlayVisibility: a mouse-focused select lets go (P3.7)', () => {
     expect(blursOnKey('ArrowDown', mouseSelect)).toBe(false)
     expect(blursOnKey('Escape', keyboardSelect)).toBe(false)
     expect(blursOnKey('Escape', mouseButton)).toBe(false)
+  })
+})
+
+describe('touch (CELL-4)', () => {
+  it('a tap shows the strip for one delay, and hides no cursor afterwards', () => {
+    const shown = run([{ type: 'show', now: 0 }])
+    expect(overlayView(shown)).toEqual(SHOWN)
+    expect(shown.touch).toBe(true)
+    expect(overlayView(run([{ type: 'check', now: AUTO_HIDE }], AUTO_HIDE, shown))).toEqual(HIDDEN)
+  })
+
+  it('a press on a control keeps it for another full delay', () => {
+    const state = run([
+      { type: 'show', now: 0 },
+      { type: 'show', now: 2000 },
+      { type: 'check', now: AUTO_HIDE },
+    ])
+    expect(isControlsShown(state)).toBe(true)
+  })
+
+  it('a second tap hides it, even while a select holds it', () => {
+    const state = run([{ type: 'show', now: 0 }, { type: 'focusIn' }, { type: 'hide' }])
+    expect(overlayView(state)).toEqual(HIDDEN)
+  })
+
+  it('hiding a hidden strip changes nothing', () => {
+    expect(run([{ type: 'hide' }])).toBe(INITIAL_OVERLAY_VISIBILITY)
+  })
+
+  it('the next mouse movement makes it a hover again', () => {
+    const state = run([
+      { type: 'show', now: 0 },
+      { type: 'pointerMove', now: 10 },
+    ])
+    expect(state.touch).toBe(false)
+    expect(state.hovered).toBe(true)
   })
 })

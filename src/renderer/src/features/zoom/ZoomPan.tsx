@@ -72,6 +72,9 @@
 // on "100%" or the back-to-grid control must still work. A press on a control is still fed to the guard as a press,
 // so that leftover swallow is forgotten before any later click on the picture.
 //
+// **Taps** (features/cells/useCellTaps.ts) are clicks this file lets through, so a drag or a pinch is
+// never one. A double-tap while zoomed resets the zoom rather than leaving fill (`<Cell>`).
+//
 // **Hot path.** Wheel ticks and pointer moves arrive many times a frame. The zoom state lives in a
 // ref, and the canvas is redrawn from it once per animation frame however many events came in. The one thing React draws is `zoomed` (scale > 1), mirrored in a ref and
 // `setState`d only when it flips, because it decides whether the 100% control is there; a wheel
@@ -485,7 +488,7 @@ export function useZoomPan(enabled: boolean): ZoomPan {
       if (!dragged) {
         // Until the threshold the pointer keeps its press point, so the pan, once it starts, makes
         // up the few px it waited for.
-        if (!isDragDistance(pointer, now)) return
+        if (!isDragDistance(pointer, now, pointer.touch)) return
         dragged = true
       }
       const dx = now.x - pointer.x

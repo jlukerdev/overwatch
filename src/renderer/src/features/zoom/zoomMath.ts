@@ -47,7 +47,7 @@
 //  - **Two fingers pinch about their midpoint** ({@link pinchStep}): the scale follows the ratio
 //    of their distances, and the midpoint's movement pans, in one step, so a pinch that also drifts
 //    does what the fingers do.
-//  - **A drag is not a click** ({@link DRAG_THRESHOLD_PX}, {@link clickGuardStep}). A press that
+//  - **A drag is not a click** ({@link DRAG_THRESHOLD_PX}, more for a finger, {@link clickGuardStep}). A press that
 //    moved further than a few px was a pan (or an attempt at one), and the `click` the browser sends
 //    at its release must not reach the cell, where fill would count it as the first half of a
 //    double-click that leaves (fillClickStep's arming). The same holds for the `dblclick` of a pair
@@ -100,6 +100,8 @@ export const MAX_WHEEL_FACTOR = 2
 
 /** How far a press may move and still be a click (header, "A drag is not a click"). */
 export const DRAG_THRESHOLD_PX = 4
+/** The same for a finger, which is never quite still. */
+export const TOUCH_DRAG_THRESHOLD_PX = 10
 
 /** `WheelEvent.deltaMode`. */
 const DOM_DELTA_LINE = 1
@@ -220,8 +222,9 @@ function midpoint(pair: ZoomPointerPair): ZoomPoint {
 }
 
 /** A press that went from `start` to `now` has moved far enough to be a drag (header). */
-export function isDragDistance(start: ZoomPoint, now: ZoomPoint): boolean {
-  return Math.hypot(now.x - start.x, now.y - start.y) > DRAG_THRESHOLD_PX
+export function isDragDistance(start: ZoomPoint, now: ZoomPoint, touch = false): boolean {
+  const threshold = touch ? TOUCH_DRAG_THRESHOLD_PX : DRAG_THRESHOLD_PX
+  return Math.hypot(now.x - start.x, now.y - start.y) > threshold
 }
 
 /**

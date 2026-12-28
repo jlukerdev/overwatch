@@ -54,6 +54,10 @@
 // from and fetched into the cache the Cameras tab shares (state/thumbnailsStore); which image and
 // what to fetch are ./editorThumbnails.
 // So does each palette entry, from the same cache, without fetching anything for it.
+// **By finger** (`useCoarsePointer`): a tap on a palette camera puts it in the one selected cell
+// (`placeBlocked` says what is missing otherwise), and the inspector offers "Swap with". In portrait
+// the canvas is on top with the list and the side panel under it, and the save bar sits above the
+// canvas, clear of the on-screen keyboard (viewEditor.css).
 // The subcomponents (EditorCanvas, EditorSettings, ui/Tabs, CellInspector, CameraPalette)
 // only turn events into calls; the decisions are in ./editorModel, ./editorThumbnails,
 // ./editorTabs and ./viewEditorHelpers, pure and tested.
@@ -110,6 +114,7 @@ import { viewItemName } from '../viewSwitcher/switcherPrefs'
 import { isTextEntryTarget, keyEventTarget } from '../viewSwitcher/viewShortcut'
 import { StatusLine } from '../../ui/StatusLine'
 import { tabId, tabPanelId, Tabs } from '../../ui/Tabs'
+import { useCoarsePointer } from '../../ui/useCoarsePointer'
 import { EditorCanvas } from './EditorCanvas'
 import {
   EDITOR_TAB_LABELS,
@@ -155,7 +160,10 @@ import {
   layoutLossNote,
   mergeLossNote,
   nextViewName,
+  placeBlocked,
+  placeLossNote,
   startDraft,
+  swapChoices,
   syncDraft,
   toolbarTitles,
   VIEW_CHANGED_ELSEWHERE,
@@ -434,6 +442,7 @@ function DraftEditor({
   const setLaunchFullScreen = useAppStore((s) => s.setLaunchFullScreen)
   const launchFullScreenId = useId()
   const browser = serverApi() !== null
+  const coarse = useCoarsePointer()
   // QUAL-1's defaults, for the inspector's "View default (X)". `undefined` before settings load.
   const streams = useAppStore((s) => s.settings?.streams)
 
@@ -677,6 +686,19 @@ function DraftEditor({
     setTab((tabNow) => tabAfterSelect(tabNow, before, nextRect))
     selectionRef.current = next
     setSelection(next)
+  }
+
+  /** A palette camera was tapped: it goes in the selected cell, as if dropped there. */
+  const place = (ref: string): void => {
+    const blocked = placeBlocked(selectedIndexes.length)
+    if (blocked === null) {
+      const before = draft.cells[inspectedIndex]?.cameraIds ?? []
+      edit(dropCameraOnCell(draft, inspectedIndex, ref))
+      setNote(placeLossNote(before, ref))
+      return
+    }
+    setError(null)
+    setNote(blocked)
   }
 
   const remark = note ?? elsewhere
@@ -1062,6 +1084,10 @@ function DraftEditor({
             onMotionHoldChange={(sec) => {
               edit(setCellMotionHold(draft, inspectedIndex, sec))
             }}
+            swapChoices={coarse ? swapChoices(draft, inspectedIndex, cameras) : undefined}
+            onSwap={(index) => {
+              edit(swapCellContents(draft, inspectedIndex, index))
+            }}
           />
         </div>
         <CameraPalette
@@ -1069,6 +1095,7 @@ function DraftEditor({
           inUse={inUse}
           snapshots={paletteImages}
           rtsp={appMode === 'rtsp'}
+          onPlace={coarse ? place : undefined}
         />
       </aside>
     </section>

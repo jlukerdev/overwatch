@@ -46,7 +46,7 @@
 // `pointerenter` comes. The user's next click at the same spot, meant for next / previous, would then
 // land on the bare cell: in the grid it would fill it, in fill two of them could be a double-click
 // that leaves. So when the listeners are attached, a cell that already `matches(':hover')` gets the
-// `pointerEnter` it missed, and the strip shows for the usual delay as if the pointer had just come
+// `pointerEnter` it missed (unless the last pointer was a finger, whose `:hover` is left over), and the strip shows for the usual delay as if the pointer had just come
 // in. That costs one selector match per mount (or auto-hide setting change), and covers any other
 // remount under the pointer too. Keyboard focus on the pressed button does not survive the swap; it
 // falls back to the page, and Tab reaches the strip again.
@@ -64,6 +64,14 @@
 // controls and are left alone. That `stopPropagation` is React's, so it does not stop the zoom's
 // *native* listeners on the cell, which run first; those skip a press that starts in this slot
 // themselves (features/zoom/ZoomPan.tsx), so pressing a control never pans.
+//
+// **Touch** (CELL-4). A finger has no hover, so the listeners above ignore touch and pen, and a tap on
+// the cell calls this overlay's handle instead (./useCellTaps): `toggle`, or `show` / `hide` around a
+// fill. Showing one cell's strip hides any other's (./touchStrip). For the length of a double-tap
+// after a tap shows it, the strip takes no press (`--settling`), so the second tap reaches the cell
+// and not a button that has just appeared there. A press on a control keeps the strip up for another
+// full delay. A select opened by touch never sees a pointer leave, so the next press anywhere else
+// takes its focus away.
 //
 // **Hot path.** `pointermove` fires many times a second. The reducer's state lives in a ref, and the
 // one thing React draws, `controlsShown`, is mirrored in a ref and only `setState`d when it flips; a
@@ -89,12 +97,15 @@
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useRef,
   useState,
   type FocusEvent,
   type JSX,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type Ref,
   type SyntheticEvent,
 } from 'react'
 import { qualityBadgeLabel, type StreamQuality } from '@shared/quality'
@@ -108,9 +119,27 @@ import {
   type OverlayVisibilityEvent,
   type OverlayVisibilityState,
 } from './overlayVisibility'
+import { DOUBLE_TAP_MS, isTouchPointer } from './cellTap'
+import {
+  claimStrip,
+  lastPointerWasTouch,
+  notePointer,
+  releaseStrip,
+  takeHandover,
+} from './touchStrip'
 import './cells.css'
 
+/** What a tap on the cell does to its strip (header, "Touch"). */
+export interface CellOverlayHandle {
+  readonly show: () => void
+  readonly hide: () => void
+  readonly toggle: () => void
+}
+
 export interface CellOverlayProps {
+  readonly ref?: Ref<CellOverlayHandle>
+  /** The grid slot, which a cell swapped for another keeps (./touchStrip, `takeHandover`). */
+  readonly slotKey: string
   /** The camera name, top left; absent when the View hides names or on a placeholder (header). */
   readonly name?: string | undefined
   /** The stream for the QUAL-7 badge; absent where a picker shows it or nothing streams (header). */
@@ -159,6 +188,8 @@ function isInside(rect: DOMRect, x: number, y: number): boolean {
 }
 
 export function CellOverlay({
+  ref,
+  slotKey,
   name,
   quality,
   autoHideMs,
@@ -174,7 +205,11 @@ export function CellOverlay({
   const timerRef = useRef<number | null>(null)
   /** The deadline `timerRef` was set for. */
   const timerDeadlineRef = useRef<number | null>(null)
+  const settleTimerRef = useRef<number | null>(null)
   const [controlsShown, setControlsShown] = useState(false)
+  /** The strip is up because of a tap: it has the Fill button (cells.css). */
+  const [touch, setTouch] = useState(false)
+  const [settling, setSettling] = useState(false)
 
   const dispatch = useCallback(
     (event: OverlayVisibilityEvent): void => {
@@ -188,6 +223,7 @@ export function CellOverlay({
         const next = reduceOverlayVisibility(previous, current, autoHideMs)
         if (next !== previous) {
           stateRef.current = next
+          if (next.touch !== previous.touch) setTouch(next.touch)
           const shown = isControlsShown(next)
           if (shown !== shownRef.current) {
             shownRef.current = shown
@@ -225,19 +261,52 @@ export function CellOverlay({
     [autoHideMs],
   )
 
+  const hide = useCallback((): void => {
+    const focused = focusedControlIn(rootRef.current)
+    if (focused?.tagName === 'SELECT') focused.blur()
+    dispatch({ type: 'hide' })
+  }, [dispatch])
+
+  const show = useCallback((): void => {
+    claimStrip(hide)
+    dispatch({ type: 'show', now: performance.now() })
+    setSettling(true)
+    if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current)
+    settleTimerRef.current = window.setTimeout(() => {
+      settleTimerRef.current = null
+      setSettling(false)
+    }, DOUBLE_TAP_MS)
+  }, [dispatch, hide])
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      show,
+      hide,
+      toggle: () => {
+        if (shownRef.current) hide()
+        else show()
+      },
+    }),
+    [show, hide],
+  )
+
   // Hover is watched on the cell (header). Re-attached only if `dispatch` changes, i.e. when the
   // auto-hide setting does.
   useEffect(() => {
     const cell = rootRef.current?.parentElement ?? null
     if (cell === null) return undefined
     cellRef.current = cell
-    const onEnter = (): void => {
+    const onEnter = (event: PointerEvent): void => {
+      if (notePointer(event.pointerType)) return
       dispatch({ type: 'pointerEnter', now: performance.now() })
     }
-    const onMove = (): void => {
+    const onMove = (event: PointerEvent): void => {
+      if (notePointer(event.pointerType)) return
       dispatch({ type: 'pointerMove', now: performance.now() })
     }
     const onLeave = (event: PointerEvent): void => {
+      if (isTouchPointer(event.pointerType)) return
       dispatch({ type: 'pointerLeave' })
       // A mouse-focused select lets go (header): blurred, which `onBlur` turns into a `focusOut`.
       const focused = focusedControlIn(rootRef.current)
@@ -257,11 +326,41 @@ export function CellOverlay({
     cell.addEventListener('pointermove', onMove)
     cell.addEventListener('pointerleave', onLeave)
     // Mounted under a resting pointer (header): the enter it will never get.
-    if (cell.matches(':hover')) onEnter()
+    if (!lastPointerWasTouch() && cell.matches(':hover')) {
+      dispatch({ type: 'pointerEnter', now: performance.now() })
+    }
     return () => {
       cell.removeEventListener('pointerenter', onEnter)
       cell.removeEventListener('pointermove', onMove)
       cell.removeEventListener('pointerleave', onLeave)
+    }
+  }, [dispatch])
+
+  // A strip a tap had up in this slot carries over to the overlay that replaces it (./touchStrip).
+  // Without the settling: the controls were there already, and the next press on one may be quick.
+  useEffect(() => {
+    if (takeHandover(slotKey, performance.now())) {
+      claimStrip(hide)
+      dispatch({ type: 'show', now: performance.now() })
+    }
+    return () => {
+      releaseStrip(hide, slotKey, shownRef.current && stateRef.current.touch, performance.now())
+    }
+  }, [slotKey, dispatch, hide])
+
+  // A select opened by touch lets go at the next press elsewhere (header, "Touch"). `show` first, so
+  // the strip does not go before that press has landed: it may be on another of its controls.
+  useEffect(() => {
+    const onPress = (event: PointerEvent): void => {
+      if (!isTouchPointer(event.pointerType)) return
+      const focused = focusedControlIn(rootRef.current)
+      if (focused?.tagName !== 'SELECT' || event.target === focused) return
+      dispatch({ type: 'show', now: performance.now() })
+      focused.blur()
+    }
+    document.addEventListener('pointerdown', onPress, { capture: true })
+    return () => {
+      document.removeEventListener('pointerdown', onPress, { capture: true })
     }
   }, [dispatch])
 
@@ -271,6 +370,8 @@ export function CellOverlay({
       if (timerRef.current !== null) window.clearTimeout(timerRef.current)
       timerRef.current = null
       timerDeadlineRef.current = null
+      if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current)
+      settleTimerRef.current = null
       cellRef.current?.classList.remove(CURSOR_HIDDEN_CLASS)
     },
     [],
@@ -299,8 +400,16 @@ export function CellOverlay({
 
   // A pick in a select is activity over the cell (header, "Keyboard").
   const onControlChange = useCallback((): void => {
-    dispatch({ type: 'pointerMove', now: performance.now() })
+    dispatch({ type: lastPointerWasTouch() ? 'show' : 'pointerMove', now: performance.now() })
   }, [dispatch])
+
+  const onControlPress = useCallback(
+    (event: ReactPointerEvent): void => {
+      stopAtControls(event)
+      if (isTouchPointer(event.pointerType)) dispatch({ type: 'show', now: performance.now() })
+    },
+    [dispatch],
+  )
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -317,14 +426,17 @@ export function CellOverlay({
     [dispatch],
   )
 
+  const classes = [
+    'cellOverlay',
+    controlsShown ? 'cellOverlay--controlsShown' : '',
+    touch ? 'cellOverlay--touch' : '',
+    settling ? 'cellOverlay--settling' : '',
+  ]
+    .filter((name) => name !== '')
+    .join(' ')
+
   return (
-    <div
-      ref={rootRef}
-      className={controlsShown ? 'cellOverlay cellOverlay--controlsShown' : 'cellOverlay'}
-      onFocus={onFocus}
-      onBlur={onBlur}
-      onKeyDown={onKeyDown}
-    >
+    <div ref={rootRef} className={classes} onFocus={onFocus} onBlur={onBlur} onKeyDown={onKeyDown}>
       <div className="cellOverlay__top">
         {name !== undefined ? (
           <span className="cellOverlay__name" title={name}>
@@ -335,7 +447,7 @@ export function CellOverlay({
           {children !== undefined ? (
             <div
               className="cellOverlay__slot"
-              onPointerDown={stopAtControls}
+              onPointerDown={onControlPress}
               onPointerUp={stopAtControls}
               onClick={stopAtControls}
               onDoubleClick={stopAtControls}

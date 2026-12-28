@@ -82,6 +82,29 @@ export function resyncTime(
 }
 
 /**
+ * A hole shorter than this in front of the playhead is left to the browser, which plays across it.
+ * Kept small, because a hole neither side crosses freezes the picture, and a needless jump costs nothing.
+ */
+export const MSE_HOLE_TOLERANCE_SECONDS = 0.1
+
+/**
+ * Where to move the playhead after an append, or `null` to leave it. {@link resyncTime}, plus holes:
+ * a `ManagedMediaSource` (iPhone) removes buffered media by itself, and a playhead left where nothing
+ * is buffered never moves again. It then goes to the start of the next range; so does a resync that
+ * would land in a hole. A playhead past the last range is only waiting for data.
+ */
+export function playheadTarget(currentTime: number, ranges: readonly MediaRange[]): number | null {
+  const last = ranges[ranges.length - 1]
+  if (last === undefined) return null
+  const resync = resyncTime(currentTime, last.end)
+  const wanted = resync ?? currentTime
+  const next = ranges.find((range) => range.end > wanted)
+  if (next === undefined || next.start <= wanted) return resync
+  if (resync === null && next.start - wanted < MSE_HOLE_TOLERANCE_SECONDS) return null
+  return next.start
+}
+
+/**
  * The playback rate that steers the buffer towards ~1 s (NFR-5, SPEC §5.3 "Latency").
  *
  * `rate = gap` is the vendored player's own controller: with a 1 s gap it plays at 1×, and a bigger
@@ -95,10 +118,57 @@ export function catchUpRate(currentTime: number, bufferedEnd: number): number {
 }
 
 /**
+ * {@link catchUpRate} for WebKit, which restarts its audio clock on every new `playbackRate`: written
+ * with each append, a stream with sound never leaves its first frame (measured, macOS 27). So a few
+ * steps, each held until the gap is well back inside, and the caller writes only a changed one.
+ */
+export function steppedCatchUpRate(gap: number, currentRate: number): number {
+  if (gap > 2.5 || (currentRate === 2 && gap > 1.4)) return 2
+  if (gap > 1.4 || (currentRate === 1.1 && gap > 1)) return 1.1
+  if (gap < 0.5 || (currentRate === 0.9 && gap < 0.8)) return 0.9
+  return 1
+}
+
+/** Whether `scope` (`window`) is WebKit's: Safari, and every browser on an iPhone or iPad. */
+export function isWebKit(scope: object): boolean {
+  return 'GestureEvent' in scope
+}
+
+/** The globals {@link pickMediaSource} looks at: `window`, or a stand-in. */
+export interface MediaSourceScope<Source> {
+  readonly MediaSource?: Source | undefined
+  readonly ManagedMediaSource?: Source | undefined
+}
+
+/**
+ * Which media source to play through, or `null` for neither. Plain `MediaSource` wherever it exists
+ * (every desktop browser and the iPad), because a managed one may drop buffered media at any time and
+ * Protect's `high` stream has a keyframe only every ~5 s. An iPhone has only the managed one.
+ */
+export function pickMediaSource<Source>(
+  scope: MediaSourceScope<Source>,
+): { readonly source: Source; readonly managed: boolean } | null {
+  if (scope.MediaSource !== undefined) return { source: scope.MediaSource, managed: false }
+  if (scope.ManagedMediaSource !== undefined) {
+    return { source: scope.ManagedMediaSource, managed: true }
+  }
+  return null
+}
+
+/**
+ * The codecs to offer go2rtc. WebKit claims Opus and does not play it here; the vendored player drops
+ * it only for a user agent that says "Version/… Safari", which Chrome on an iPhone and a Home Screen
+ * app do not.
+ */
+export function offeredCodecs(codecs: readonly string[], scope: object): string[] {
+  return isWebKit(scope) ? codecs.filter((codec) => codec !== 'opus') : [...codecs]
+}
+
+/**
  * Whether this player can decode what go2rtc offered to send (SPEC R7).
  *
  * go2rtc answers the MSE handshake with the mime it will actually produce, e.g.
- * `video/mp4; codecs="avc1.4D4029, mp4a.40.2"`. If Chromium cannot decode it — an H.265 camera on a
+ * `video/mp4; codecs="avc1.4D4029, mp4a.40.2"`. If the browser cannot decode it — an H.265 camera on a
  * machine without HEVC support, which R1 says can come back the moment Enhanced Encoding is turned
  * on again — then `addSourceBuffer` throws a `NotSupportedError` and the cell goes black with a
  * console message nobody reads. Asking `MediaSource.isTypeSupported` first turns that into the

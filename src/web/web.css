@@ -52,6 +52,12 @@
   margin-top: 0.25rem;
 }
 
+@media (pointer: coarse) {
+  .webPage {
+    overscroll-behavior: none;
+  }
+}
+
 .webPage__outcome {
   margin-top: 0.75rem;
 }

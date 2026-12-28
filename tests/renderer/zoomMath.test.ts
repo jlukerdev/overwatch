@@ -24,6 +24,7 @@ import {
   clampPan,
   clickGuardStep,
   isDragDistance,
+  TOUCH_DRAG_THRESHOLD_PX,
   isZoomResetDblClick,
   isZoomed,
   panBy,
@@ -281,6 +282,12 @@ describe('drag vs click (ZOOM-1, FILL-1)', () => {
     expect(isDragDistance(start, { x: 103, y: 102 })).toBe(false)
     expect(isDragDistance(start, { x: 100 + DRAG_THRESHOLD_PX + 1, y: 100 })).toBe(true)
     expect(isDragDistance(start, { x: 104, y: 104 })).toBe(true)
+  })
+
+  it('isDragDistance lets a finger move further', () => {
+    const start = { x: 100, y: 100 }
+    expect(isDragDistance(start, { x: 100 + TOUCH_DRAG_THRESHOLD_PX, y: 100 }, true)).toBe(false)
+    expect(isDragDistance(start, { x: 101 + TOUCH_DRAG_THRESHOLD_PX, y: 100 }, true)).toBe(true)
   })
 
   function run(events: readonly ClickGuardEvent[]): boolean[] {

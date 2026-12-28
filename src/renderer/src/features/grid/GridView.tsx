@@ -36,8 +36,8 @@
 // decoding (Cell.tsx). Only for a slot on screen (`canPrewarm`): never the filled slot (pinned, so no
 // upcoming rotation), a slot covered by it, or a slot drawn at zero size.
 //
-// **Fill lives here too** (P3.5; FILL-1/2/3, QUAL-5/6). Clicking a camera cell fills the grid area with
-// it, and that is this component re-placing one slot, not another component appearing: the filled
+// **Fill lives here too** (P3.5; FILL-1/2/3, QUAL-5/6). Clicking a camera cell (on touch,
+// double-tapping it) fills the grid area with it, and that is this component re-placing one slot, not another component appearing: the filled
 // slot keeps its key, its `<Cell>` and its `<LivePlayer>`, gets `gridView__slot--filled` (the whole
 // grid area; the header and the View switcher stay usable beside it, grid.css) instead of its rectangle, and is
 // handed the slot's `fillQuality` and `FILL_FIT`. The player's own quality swap does the rest

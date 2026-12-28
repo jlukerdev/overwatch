@@ -8,12 +8,16 @@ import { describe, expect, it } from 'vitest'
 import {
   FIRST_FRAME_TIMEOUT_MS,
   MAX_PAINT_SAMPLE_MS,
+  MAX_REPLAYS,
   openPaintWindow,
   paintWindowStep,
   type PaintWindow,
+  playRefusal,
   reconnectDelayMs,
   RECONNECT_BASE_MS,
   RECONNECT_MAX_MS,
+  REPLAY_WINDOW_MS,
+  replayStep,
   stallStep,
   STALL_GRACE_MS,
   STALL_MIN_PROGRESS_SECONDS,
@@ -264,5 +268,27 @@ describe('paintWindowStep (rule 6 of playerMachine: visible time only)', () => {
     expect(
       paintWindowStep(used, { nowMs: 1000, hidden: false, painted: false }).state.visibleMs,
     ).toBe(0)
+  })
+})
+
+describe('replayStep', () => {
+  it('answers a few pauses, then leaves it to the stall detector, then starts over', () => {
+    let replays: readonly number[] = []
+    for (let attempt = 0; attempt < MAX_REPLAYS; attempt += 1) {
+      const step = replayStep(replays, attempt)
+      expect(step.play).toBe(true)
+      replays = step.replays
+    }
+    expect(replayStep(replays, MAX_REPLAYS).play).toBe(false)
+    expect(replayStep(replays, REPLAY_WINDOW_MS + MAX_REPLAYS).play).toBe(true)
+  })
+})
+
+describe('playRefusal', () => {
+  it('mutes a refused sound, waits for a tap when muted, and ignores an interrupted load', () => {
+    expect(playRefusal('NotAllowedError', false)).toBe('mute')
+    expect(playRefusal('NotAllowedError', true)).toBe('blocked')
+    expect(playRefusal('AbortError', true)).toBeNull()
+    expect(playRefusal('AbortError', false)).toBeNull()
   })
 })

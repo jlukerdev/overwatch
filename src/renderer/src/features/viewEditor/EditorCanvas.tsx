@@ -15,13 +15,17 @@
 //    does the same, so the canvas is usable without a mouse.
 //  - the camera chip on top, the *only* draggable thing in a cell (native HTML5 DnD carrying the
 //    cell index as `CELL_DRAG_TYPE`). A pointerdown on the chip never reaches the button, so
-//    starting a drag never starts a selection.
+//    starting a drag never starts a selection; a plain click on it selects its cell.
+// **By finger** there is no chip drag: the chip lets presses through to the button (viewEditor.css),
+// so a tap anywhere selects, and the inspector's "Swap with" does what the chip drag does. A touch stays
+// captured by the cell it started on, so the other cells never see it enter: a finger's drag is
+// followed on the canvas itself, by position (`cellAtPoint`).
 // The whole cell is the drop target, for palette cameras (`CAMERA_DRAG_TYPE`) and for other cells.
 // The cell a drag is over is tinted and ringed in the accent colour, over its snapshot too.
 //
 // **Empty cells (UX polish 2026-11-17).** A cell with no camera shows a plus mark and "Drop a
-// camera"; a cell too small for the words (`EMPTY_TEXT_MIN_*`) shows the plus alone. Decorative:
-// the selection button's label already says the cell is empty.
+// camera" ("Add a camera" by finger); a cell too small for the words (`EMPTY_TEXT_MIN_*`) shows the
+// plus alone. Decorative: the selection button's label already says the cell is empty.
 //
 // **Snapshots (P5.2, VIEW-3).** A cell whose head camera has a cached snapshot draws it as the
 // bottom layer, under the selection button, with `pointer-events: none`, so it never takes a click,
@@ -38,9 +42,10 @@ import type { View } from '@shared/models'
 import { cellRect, layoutGrid, type CellPlacement, type Rect } from '@shared/viewLayout'
 import { CameraIcon, PlusIcon } from '../../ui/icons'
 import { SnapshotImage } from '../../ui/SnapshotImage'
+import { useCoarsePointer } from '../../ui/useCoarsePointer'
 import { cameraRefLabel, cellsInRect, type Slot } from './editorModel'
 import type { ReadySnapshot } from './editorThumbnails'
-import { CAMERA_DRAG_TYPE, CELL_DRAG_TYPE, parseCellIndex } from './viewEditorHelpers'
+import { CAMERA_DRAG_TYPE, CELL_DRAG_TYPE, cellAtPoint, parseCellIndex } from './viewEditorHelpers'
 
 export interface EditorCanvasProps {
   readonly view: View
@@ -89,6 +94,9 @@ export function EditorCanvas({
   const [box, setBox] = useState<BoxSize | null>(null)
   // Whether a selection drag is in progress (primary button held since a pointerdown on a cell).
   const selecting = useRef(false)
+  // The cell a finger's selection drag was last over.
+  const touched = useRef<number | null>(null)
+  const coarse = useCoarsePointer()
   // The cell a drag is hovering, for the drop highlight.
   const [dropIndex, setDropIndex] = useState<number | null>(null)
 
@@ -132,6 +140,7 @@ export function EditorCanvas({
     gap: view.gap,
   })
   const drawable = layout.unitWidth > 0 && layout.unitHeight > 0
+  const rects = view.cells.map((cell) => cellRect(layout, cell))
   const selected = new Set(selection === null ? [] : cellsInRect(view, selection))
 
   const acceptsDrop = (event: DragEvent): boolean =>
@@ -139,14 +148,26 @@ export function EditorCanvas({
     event.dataTransfer.types.includes(CELL_DRAG_TYPE)
 
   return (
-    <div className="editorCanvas" ref={rootRef}>
+    <div
+      className="editorCanvas"
+      ref={rootRef}
+      onPointerMove={(event) => {
+        if (!selecting.current || event.pointerType === 'mouse' || !event.isPrimary) return
+        const root = event.currentTarget.getBoundingClientRect()
+        const index = cellAtPoint(rects, event.clientX - root.left, event.clientY - root.top)
+        const cell = index === null ? undefined : view.cells[index]
+        if (cell === undefined || index === touched.current) return
+        touched.current = index
+        onExtend({ col: cell.col, row: cell.row })
+      }}
+    >
       {drawable
         ? view.cells.map((cell, index) => {
             const slot: Slot = { col: cell.col, row: cell.row }
             const labels = cell.cameraIds.map((ref) => cameraRefLabel(ref, cameras))
             const first = labels[0]
             const image = snapshots[index] ?? null
-            const rect = cellRect(layout, cell)
+            const rect = rects[index] ?? cellRect(layout, cell)
             const classes = ['editorCanvas__cell']
             if (image !== null) classes.push('editorCanvas__cell--image')
             if (selected.has(index)) classes.push('editorCanvas__cell--selected')
@@ -205,8 +226,9 @@ export function EditorCanvas({
                   aria-pressed={selected.has(index)}
                   aria-label={cellLabel(cell, labels)}
                   onPointerDown={(event) => {
-                    if (event.button !== 0) return
+                    if (event.button !== 0 || !event.isPrimary) return
                     selecting.current = true
+                    touched.current = index
                     onSelect(slot, event.shiftKey)
                   }}
                   onPointerEnter={() => {
@@ -222,7 +244,9 @@ export function EditorCanvas({
                     <span className="editorCanvas__empty" aria-hidden="true">
                       <PlusIcon />
                       {rect.width >= EMPTY_TEXT_MIN_WIDTH && rect.height >= EMPTY_TEXT_MIN_HEIGHT
-                        ? 'Drop a camera'
+                        ? coarse
+                          ? 'Add a camera'
+                          : 'Drop a camera'
                         : null}
                     </span>
                   ) : (
@@ -230,6 +254,9 @@ export function EditorCanvas({
                       className="editorCanvas__chip"
                       draggable
                       title={`${labels.join(', ')} — drag onto another cell to swap`}
+                      onClick={(event) => {
+                        onSelect({ col: cell.col, row: cell.row }, event.shiftKey)
+                      }}
                       onDragStart={(event) => {
                         event.dataTransfer.setData(CELL_DRAG_TYPE, String(index))
                         event.dataTransfer.effectAllowed = 'move'

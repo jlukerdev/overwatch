@@ -12,11 +12,16 @@ import {
   catchUpRate,
   isCodecMismatchError,
   isCodecPlayable,
+  isWebKit,
   mimeHasAudio,
   MSE_KEEP_SECONDS,
   MSE_MAX_LAG_SECONDS,
   MSE_MIN_PLAYBACK_RATE,
+  offeredCodecs,
+  pickMediaSource,
+  playheadTarget,
   resyncTime,
+  steppedCatchUpRate,
 } from '../../src/renderer/src/player/mseBuffer'
 
 /** Protect's measured `high` keyframe interval (P0.5). The GOP the keep-window has to cover. */
@@ -177,5 +182,75 @@ describe('mimeHasAudio (RTSP-4)', () => {
 
   it('does not take a video codec that merely contains an audio name', () => {
     expect(mimeHasAudio('video/mp4; codecs="avc1.mp4a"')).toBe(false)
+  })
+})
+
+describe('playheadTarget', () => {
+  it('is exactly the resync while the playhead is inside a range', () => {
+    for (const at of [0, 5, 14.9, 15, 19.9]) {
+      expect(playheadTarget(at, [{ start: 0, end: 20 }])).toBe(resyncTime(at, 20))
+    }
+  })
+
+  it('does nothing with an empty buffer, or while waiting past the end', () => {
+    expect(playheadTarget(3, [])).toBeNull()
+    expect(playheadTarget(12, [{ start: 0, end: 10 }])).toBeNull()
+  })
+
+  it('leaves a hole the browser plays across', () => {
+    expect(playheadTarget(0, [{ start: 0.05, end: 2 }])).toBeNull()
+  })
+
+  it('jumps out of a hole to the next range', () => {
+    const ranges = [
+      { start: 0, end: 10 },
+      { start: 12, end: 14 },
+    ]
+    expect(playheadTarget(10, ranges)).toBe(12)
+    expect(playheadTarget(9.9, ranges)).toBeNull()
+    // Too long for WebKit to play across.
+    expect(playheadTarget(10, [{ start: 10.3, end: 12 }])).toBe(10.3)
+  })
+
+  it('never resyncs into a hole', () => {
+    expect(playheadTarget(0, [{ start: 98, end: 100 }])).toBe(98)
+  })
+})
+
+describe('steppedCatchUpRate', () => {
+  it('has few steps', () => {
+    expect([0.2, 1, 2, 3].map((gap) => steppedCatchUpRate(gap, 1))).toEqual([0.9, 1, 1.1, 2])
+  })
+
+  it('holds a step while the gap jitters around its threshold', () => {
+    expect(steppedCatchUpRate(1.35, 1)).toBe(1)
+    expect(steppedCatchUpRate(1.35, 1.1)).toBe(1.1)
+    expect(steppedCatchUpRate(2.4, 2)).toBe(2)
+    expect(steppedCatchUpRate(0.6, 0.9)).toBe(0.9)
+  })
+
+  it('returns to normal speed from every step', () => {
+    for (const rate of [0.9, 1.1, 2]) expect(steppedCatchUpRate(0.9, rate)).toBe(1)
+  })
+})
+
+describe('pickMediaSource', () => {
+  it('prefers the plain one, takes the managed one alone, and says when there is neither', () => {
+    const both = { MediaSource: 'plain', ManagedMediaSource: 'managed' }
+    expect(pickMediaSource(both)).toEqual({ source: 'plain', managed: false })
+    expect(pickMediaSource({ ManagedMediaSource: 'managed' })).toEqual({
+      source: 'managed',
+      managed: true,
+    })
+    expect(pickMediaSource({})).toBeNull()
+  })
+})
+
+describe('offeredCodecs', () => {
+  it('drops Opus in WebKit only', () => {
+    const codecs = ['avc1.640029', 'mp4a.40.2', 'opus']
+    expect(isWebKit({ GestureEvent: null })).toBe(true)
+    expect(offeredCodecs(codecs, { GestureEvent: null })).toEqual(['avc1.640029', 'mp4a.40.2'])
+    expect(offeredCodecs(codecs, {})).toEqual(codecs)
   })
 })

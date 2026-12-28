@@ -69,6 +69,7 @@ import {
   writeFocusRequested,
 } from './features/viewSwitcher/focusPrefs'
 import { switcherStorage } from './features/viewSwitcher/switcherPrefs'
+import { fullScreenOffered } from './features/window/fullScreenOffered'
 import { useFullScreen } from './features/window/useFullScreen'
 import { initialScreen, type Screen } from './initialScreen'
 import { navClass } from './navClass'
@@ -265,25 +266,27 @@ export function App(): JSX.Element {
             })}
           </nav>
           <ConnectionBadge onOpenSettings={openSettings} />
-          {/* WIN-2: follows the window's real state, whoever changed it. */}
-          <button
-            type="button"
-            className={`${navClass(false)} app__navButton--icon`}
-            aria-label={fullScreen ? 'Exit full screen' : 'Full screen'}
-            title={fullScreen ? 'Exit full screen' : 'Full screen'}
-            aria-pressed={fullScreen}
-            onClick={() => {
-              const press = fullScreenButtonPress(
-                fullScreen,
-                current === 'grid',
-                editingViewId !== null,
-              )
-              setFullScreen(press.fullScreen)
-              if (press.requestFocus) setFocusRequested(true)
-            }}
-          >
-            {fullScreen ? <ExitFullScreenIcon /> : <FullScreenIcon />}
-          </button>
+          {/* WIN-2: follows the window's real state, whoever changed it. Not where there is none. */}
+          {fullScreenOffered() ? (
+            <button
+              type="button"
+              className={`${navClass(false)} app__navButton--icon`}
+              aria-label={fullScreen ? 'Exit full screen' : 'Full screen'}
+              title={fullScreen ? 'Exit full screen' : 'Full screen'}
+              aria-pressed={fullScreen}
+              onClick={() => {
+                const press = fullScreenButtonPress(
+                  fullScreen,
+                  current === 'grid',
+                  editingViewId !== null,
+                )
+                setFullScreen(press.fullScreen)
+                if (press.requestFocus) setFocusRequested(true)
+              }}
+            >
+              {fullScreen ? <ExitFullScreenIcon /> : <FullScreenIcon />}
+            </button>
+          ) : null}
           {/* Settings is not a nav tab (P5.8): an icon-only button at the header's very end. */}
           <button
             type="button"

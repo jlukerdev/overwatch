@@ -266,6 +266,21 @@
   width: var(--control-height);
 }
 
+@media (pointer: coarse) {
+  /* Room for the rail's 44px controls. */
+  .viewSwitcher--collapsed {
+    width: 3.5rem;
+  }
+
+  .viewSwitcher__item {
+    align-items: center;
+  }
+
+  .viewSwitcher__list {
+    overscroll-behavior: none;
+  }
+}
+
 /* --- The two groups of a server's View lists, here and in the View editor (DEV-3) --------------- */
 
 .viewGroup {
@@ -336,6 +351,8 @@
   position: absolute;
   overflow: hidden;
   inset: 0;
+  /* A finger on the wall never zooms or drags the page; cells handle their own gestures. */
+  touch-action: none;
 }
 
 /*

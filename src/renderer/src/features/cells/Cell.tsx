@@ -20,6 +20,11 @@
 // a click fills, unfills or does nothing is `fillClickStep`'s call, not this file's. A click on a control never arrives here (CellOverlay stops
 // it at its slot), so a control press is never a cell click.
 //
+// **Touch** (./useCellTaps). A tap shows or hides the controls and never fills; a double-tap fills, or
+// goes back. The strip then starts with a Fill button (drawn only while a tap has it up, cells.css),
+// and it is up on arrival in fill, so the back control is there to see. A double-tap while zoomed
+// resets the zoom first, and the next one goes back.
+//
 // **Zoom (P3.6; ZOOM-1/2/3), filled only.** `useZoomPan(filled)` (features/zoom/ZoomPan.tsx) listens
 // on this cell's element while it is filled, and draws the zoomed picture on `<ZoomPanLayer>`'s
 // canvas over the player (the videos themselves stay at 1×); the layer wraps the player and nothing
@@ -41,9 +46,10 @@
 // and list a quality with no URL disabled, "(not set)"; `quality` is then already the one served,
 // so the colour shows what plays.
 //
-// **Strip order.** In fill, left to right: zoom reset (disabled at 1×), back, position, mute, volume,
-// quality picker and its Save. In the grid: position, mute, quality picker. The badge, where there
-// is one, comes last. Mute and volume sit together just before the picker: the camera's own
+// **Strip order.** In fill, left to right: zoom reset (disabled at 1×), back, position, mute, volume
+// (not where the browser ignores it, features/audio/volumeControl.ts), quality picker and its Save.
+// In the grid: Fill (touch only), position, mute, quality picker. The badge, where there is one,
+// comes last. Mute and volume sit together just before the picker: the camera's own
 // controls, after the ones that move between cameras.
 //
 // **Door unlock (P5.4; DOOR-0/2/3/4).** Not in the strip: the overlay's bottom slot gets
@@ -93,22 +99,24 @@
 // the cell fills that box. The player then fits the camera inside it by the View's `fit` (contain or
 // cover, player.css), which is how a camera whose shape differs from the View's `aspect` — or a
 // spanned cell a few px off it because of the gap (VIEW-7) — is never distorted.
-import { memo, useCallback, useMemo, useState, type JSX } from 'react'
+import { memo, useCallback, useMemo, useRef, useState, type JSX } from 'react'
 import type { Fit } from '@shared/models'
 import type { Quality, StreamQuality } from '@shared/quality'
 import type { QualityAvailability } from '../quality/qualityChoice'
 import { LivePlayer } from '../../player/LivePlayer'
-import { ZoomResetIcon } from '../../ui/icons'
+import { FillIcon, ZoomResetIcon } from '../../ui/icons'
+import { canSetVolume } from '../audio/volumeControl'
 import { MuteToggle, VolumeSlider } from './AudioControls'
 import { UnlockButton } from '../door/UnlockButton'
-import { toFillClick, type FillClickEvent } from '../fill/fillMode'
+import { FILL_PRESS, toFillClick, type FillClickEvent } from '../fill/fillMode'
 import { useZoomPan, ZoomPanLayer } from '../zoom/ZoomPan'
 import { BackToGridButton } from './BackToGridButton'
-import { CellOverlay } from './CellOverlay'
+import { CellOverlay, type CellOverlayHandle } from './CellOverlay'
 import { cellPlayers } from './cellPlayers'
 import { CellStepControls } from './CellStepControls'
 import { CellQualityPicker, FillQualityPicker } from './QualityPicker'
 import type { StepDirection } from './schedulerSet'
+import { useCellTaps } from './useCellTaps'
 
 export interface CellProps {
   /** The grid slot this cell is in (`GridSlot.key`), handed back with each click. */
@@ -244,6 +252,17 @@ export const Cell = memo(function Cell({
   onStreamAudio,
 }: CellProps): JSX.Element {
   const { cellRef, layerRef, canvasRef, zoomed, resetZoom } = useZoomPan(filled)
+  const overlayRef = useRef<CellOverlayHandle | null>(null)
+  const taps = useCellTaps(overlayRef, (event, type) => {
+    if (type === 'doubletap' && zoomed) {
+      resetZoom()
+      return
+    }
+    onClickEvent(slotKey, filled, toFillClick(event, type))
+    if (type !== 'doubletap') return
+    if (filled) overlayRef.current?.hide()
+    else overlayRef.current?.show()
+  })
   // The visible player shows live video (header, "Door unlock"). Kept as *which* camera is live, so
   // the render that switches camera never shows the unlock control on the previous one's word.
   const [streamingCameraId, setStreamingCameraId] = useState<string | null>(null)
@@ -273,6 +292,14 @@ export const Cell = memo(function Cell({
             onStreamAudio(slotKey, playerCameraId, hasAudio)
           },
     [slotKey, onStreamAudio],
+  )
+  // The browser refused sound for a new player (a quality swap on an iPad, with no tap behind it):
+  // it plays muted, so the cell must say so.
+  const onAudioBlocked = useCallback(
+    (blockedCameraId: string): void => {
+      onAudioToggle(slotKey, blockedCameraId, false)
+    },
+    [slotKey, onAudioToggle],
   )
   // The same element object across renders that change nothing of the player's own, so a flip of
   // `zoomed` (or of `filled` alone) re-renders the overlay and never the player.
@@ -308,6 +335,7 @@ export const Cell = memo(function Cell({
             fit={fit}
             onPlayingChange={entry.hidden ? undefined : onPlayingChange}
             onStreamAudio={onPlayerAudio}
+            onAudioBlocked={entry.hidden ? undefined : onAudioBlocked}
           />
         </div>
       )),
@@ -321,6 +349,7 @@ export const Cell = memo(function Cell({
       volume,
       onPlayingChange,
       onPlayerAudio,
+      onAudioBlocked,
     ],
   )
   const qualityPicker =
@@ -347,6 +376,21 @@ export const Cell = memo(function Cell({
         }}
       />
     )
+  // Always there in the grid, and drawn only for touch (header).
+  const fillButton = filled ? null : (
+    <button
+      type="button"
+      className="cellOverlay__back cellOverlay__iconButton cellOverlay__fill"
+      aria-label="Show this camera large"
+      title="Show this camera large"
+      onClick={() => {
+        onClickEvent(slotKey, false, FILL_PRESS)
+        overlayRef.current?.show()
+      }}
+    >
+      <FillIcon className="cellOverlay__icon" />
+    </button>
+  )
   const zoomReset = filled ? (
     <button
       type="button"
@@ -371,27 +415,26 @@ export const Cell = memo(function Cell({
     />
   ) : null
   const volumeSlider =
-    audio && filled ? <VolumeSlider volume={volume} onChange={onVolumeChange} /> : null
+    audio && filled && canSetVolume() ? (
+      <VolumeSlider volume={volume} onChange={onVolumeChange} />
+    ) : null
 
   return (
-    // A mouse target only: the cell is not focusable, and fill is left from the keyboard by `Esc`
+    // A pointer target only: the cell is not focusable, and fill is left from the keyboard by `Esc`
     // or the back control. `gridCell--fillable` is the pointer cursor (cells.css); `gridCell--filled`
     // keeps touch gestures for the zoom (zoom.css). The zoom's cursor classes are the hook's.
     <div
       ref={cellRef}
       className={filled ? 'gridCell gridCell--filled' : 'gridCell gridCell--fillable'}
-      onClick={(event) => {
-        onClickEvent(slotKey, filled, toFillClick(event, 'click'))
-      }}
-      onDoubleClick={(event) => {
-        onClickEvent(slotKey, filled, toFillClick(event, 'dblclick'))
-      }}
+      {...taps}
     >
       {/* Always a list, visible player first (header): the pre-warmed one must sit after it. */}
       <ZoomPanLayer layerRef={layerRef} canvasRef={canvasRef}>
         {players}
       </ZoomPanLayer>
       <CellOverlay
+        ref={overlayRef}
+        slotKey={slotKey}
         name={showName ? name : undefined}
         // The badge only where no picker already shows the quality: a package-channel cell (header).
         quality={qualityPicker === null ? quality : undefined}
@@ -408,6 +451,7 @@ export const Cell = memo(function Cell({
         {/* Left to right (CellOverlay header). In fill: 100%, back, position, mute, volume,
             quality. In the grid: position, mute, quality. The step's zoom reset gives the next
             camera 1× (header); in the grid it is a no-op. */}
+        {fillButton}
         {zoomReset}
         {filled ? <BackToGridButton onBack={onBack} /> : null}
         <CellStepControls

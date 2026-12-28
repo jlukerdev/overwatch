@@ -51,7 +51,10 @@ export function ImportCard({ server }: { readonly server: ViewProtectServerApi }
         <span className="mono">~/Library/Application Support</span> on a Mac or{' '}
         <span className="mono">%APPDATA%</span> on Windows.
       </p>
-      <p className="field__hint">Keys and stream addresses are not in it: enter them again here.</p>
+      <p className="field__hint">
+        Keys and stream addresses are not in it. In Protect mode, enter the keys under Camera
+        system; in RTSP mode, enter the addresses on the Streams screen.
+      </p>
       <div className="row settings__actions">
         <input
           ref={input}

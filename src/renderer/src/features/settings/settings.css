@@ -15,15 +15,24 @@
  * `.choiceCards` in styles.css), the keystore warning when there is no keystore, the Console
  * group's controls straight on the screen (no card around them, user feedback 2026-11-19) or, in
  * RTSP mode, the Streams line, and the app version at the foot. It scrolls with `.app__body`, as
- * the other screens do; there is no section sidebar.
+ * the other screens do; there is no section sidebar. For an Editor on an OverWatch Server all but
+ * the version sits in the first of three tab panels (the shared `.tabs`), each spaced as the column.
  */
-.settings {
+.settings,
+.settings__panel {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+}
+
+.settings {
   width: 100%;
   max-width: 64rem;
   padding: var(--screen-pad-top) var(--screen-pad-x) var(--screen-pad-bottom);
+}
+
+.settings__panel[hidden] {
+  display: none;
 }
 
 .settings--loading {
@@ -31,7 +40,8 @@
 }
 
 /* Room inside a group: the shared card's 1rem is tight for a form this long. */
-.settings > .card {
+.settings > .card,
+.settings__panel > .card {
   padding: 1.25rem;
 }
 

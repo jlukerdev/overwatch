@@ -59,7 +59,7 @@ const INPUTS: Record<keyof typeof IPC, unknown> = {
   listCameras: undefined,
   snapshot: { cameraId: CAM },
   ensureStream: { cameraId: CAM, quality: 'low' },
-  setViews: { views: [], lastViewId: null, mode: 'protect' },
+  changeViews: { mode: 'protect', change: { kind: 'delete', id: 'v1' } },
   setLastView: { viewId: null, mode: 'protect' },
   setDefaultView: { defaultViewId: null, mode: 'protect' },
   setLaunchFullScreen: { launchFullScreen: true },

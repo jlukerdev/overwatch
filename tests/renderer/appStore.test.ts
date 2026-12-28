@@ -140,7 +140,7 @@ function fakeBridge(overrides: Partial<ViewProtectApi> = {}): FakeBridge {
     // itself (P2.3), so no store test drives these yet.
     ensureStream: unimplemented('ensureStream'),
     // P3.1: driven by viewsStore.test.ts.
-    setViews: unimplemented('setViews'),
+    changeViews: unimplemented('changeViews'),
     setLastView: unimplemented('setLastView'),
     setDefaultView: unimplemented('setDefaultView'),
     setLaunchFullScreen: unimplemented('setLaunchFullScreen'),
@@ -771,7 +771,7 @@ describe('door states (DOOR-6)', () => {
 
 // Another device's changes on an OverWatch Server.
 describe('refresh', () => {
-  const REVISIONS = { views: 'v1', doorLinks: 'd1' }
+  const REVISIONS = { doorLinks: 'd1' }
 
   /** `getState` answers by hand, in the order the calls were made. */
   function heldReads() {
@@ -849,6 +849,19 @@ describe('refresh', () => {
     expect(useAppStore.getState().cameras.map((c) => c.id)).toEqual(['cam-2'])
   })
 
+  it('keeps which Views are personal, from a load and from a refresh', async () => {
+    let ids = ['own']
+    fakeBridge({
+      getState: () =>
+        Promise.resolve({ ok: true, value: hosted('one.local', { personalViewIds: ids }) }),
+    })
+    await useAppStore.getState().load()
+    expect(useAppStore.getState().personalViewIds).toEqual(['own'])
+    ids = ['own', 'other']
+    await useAppStore.getState().refresh()
+    expect(useAppStore.getState().personalViewIds).toEqual(['own', 'other'])
+  })
+
   it('changes nothing when it fails', async () => {
     fakeBridge({
       getState: () =>
@@ -862,7 +875,7 @@ describe('refresh', () => {
     expect(useAppStore.getState()).toEqual(before)
   })
 
-  it('sends the revision a list was built from, and reads again when refused', async () => {
+  it('sends the revision the door links were built from, and reads again when refused', async () => {
     const refused: IpcResult<AppState> = {
       ok: false,
       error: {
@@ -872,20 +885,14 @@ describe('refresh', () => {
         retryable: false,
       },
     }
-    const setViews = vi.fn(() => Promise.resolve(refused))
+    const setMode = vi.fn(() => Promise.resolve(refused))
     const setDoorLinks = vi.fn(() => Promise.resolve(refused))
     const getState = vi.fn(() =>
       Promise.resolve<IpcResult<AppState>>({ ok: true, value: hosted('one.local') }),
     )
-    fakeBridge({ getState, setViews, setDoorLinks })
+    fakeBridge({ getState, setMode, setDoorLinks })
     await useAppStore.getState().load()
-    await useAppStore.getState().setViews({ views: [], lastViewId: null, mode: 'protect' })
-    expect(setViews).toHaveBeenCalledWith({
-      views: [],
-      lastViewId: null,
-      mode: 'protect',
-      base: 'v1',
-    })
+    await useAppStore.getState().setMode('protect')
     await settle()
     expect(getState).toHaveBeenCalledTimes(2)
     await useAppStore.getState().setDoorLinks({ links: {} })

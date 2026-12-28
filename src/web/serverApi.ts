@@ -2,7 +2,7 @@
 // calls. Like the bridge, nothing here rejects: every failure is an `{ ok: false }`.
 import type { z } from 'zod'
 import { ipcFail, ipcResultSchema, type IpcResult } from '@shared/ipc'
-import { DEVICE_CALLS, type ViewProtectServerApi } from '@shared/server'
+import { DEVICE_CALLS, IMPORT_CALL, type ViewProtectServerApi } from '@shared/server'
 import { SessionEndedError, UNREACHABLE_TEXT, type Post } from './http'
 import type { PairedSession } from './transport'
 
@@ -34,7 +34,7 @@ export async function callServer<Req, Value>(
 export function createServerApi(
   session: PairedSession,
   post: Post,
-  /** This device changed its own role or removed itself, so the page no longer fits. */
+  /** This device changed its own role, or unpaired or deleted itself, so the page no longer fits. */
   onSessionChanged: () => void,
 ): ViewProtectServerApi {
   return Object.freeze<ViewProtectServerApi>({
@@ -56,5 +56,11 @@ export function createServerApi(
       if (result.ok && input.id === session.deviceId) onSessionChanged()
       return result
     },
+    deleteDevice: async (input) => {
+      const result = await callServer(post, DEVICE_CALLS.remove, input)
+      if (result.ok && input.id === session.deviceId) onSessionChanged()
+      return result
+    },
+    importConfig: (input) => callServer(post, IMPORT_CALL, input),
   })
 }

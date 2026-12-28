@@ -96,7 +96,7 @@ import { useAppStore } from '../../state/appStore'
 import { audioActions, isSlotAudible, useAudioStore } from '../../state/audioStore'
 import { isMuteAllKey } from '../audio/muteShortcut'
 import { NO_STREAM_AUDIO, streamAudioStep } from '../audio/streamAudio'
-import { viewsActions, type ViewResult } from '../../state/viewsStore'
+import { useMayEditView, viewsActions, type ViewResult } from '../../state/viewsStore'
 import { Cell } from '../cells/Cell'
 import { MissingCell } from '../cells/MissingCell'
 import { overlayAutoHideMs } from '../cells/overlayVisibility'
@@ -325,6 +325,8 @@ export function GridView({ view, cameras, streams }: GridViewProps): JSX.Element
   const activeAudio = useAudioStore((state) => state.active)
   const volume = useAudioStore((state) => state.volume)
   const viewId = view.id
+  // DEV-2/3: a View this device may not change offers no quality choice, only the badge.
+  const mayEdit = useMayEditView(viewId)
   // After the slots are drawn, a source no longer heard — or not the filled slot — is dropped.
   useLayoutEffect(() => {
     audioActions.syncSlots(viewId, slots, filledKey)
@@ -488,6 +490,7 @@ export function GridView({ view, cameras, streams }: GridViewProps): JSX.Element
               >
                 <SlotContent
                   slot={slot}
+                  mayEdit={mayEdit}
                   showNames={view.showNames}
                   autoHideMs={autoHideMs}
                   filled={filled}
@@ -543,6 +546,7 @@ function slotStyle(rect: Rect): {
 
 function SlotContent({
   slot,
+  mayEdit,
   showNames,
   autoHideMs,
   filled,
@@ -560,6 +564,8 @@ function SlotContent({
   onStreamAudio,
 }: {
   readonly slot: GridSlot
+  /** This device may change the View (DEV-2/3). */
+  readonly mayEdit: boolean
   /** VIEW-8: the View's `showNames`. */
   readonly showNames: boolean
   readonly autoHideMs: number
@@ -604,7 +610,7 @@ function SlotContent({
           onClickEvent={onCellClick}
           onBack={onBack}
           cellQuality={slot.qualityChoice?.override ?? null}
-          inheritedQuality={slot.qualityChoice?.inherited ?? null}
+          inheritedQuality={mayEdit ? (slot.qualityChoice?.inherited ?? null) : null}
           canSaveFillQuality={filled && fill.canSave}
           availability={slot.availability}
           onQualityChange={onQualityChange}

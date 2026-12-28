@@ -52,6 +52,16 @@
   list-style: none;
 }
 
+/* One group's rows on a server (DEV-3); the box around the groups scrolls. */
+.viewEditor__groupRows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .viewEditor__listFooter {
   display: flex;
   flex-shrink: 0;

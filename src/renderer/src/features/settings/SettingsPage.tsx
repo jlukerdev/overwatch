@@ -45,6 +45,7 @@ import { canEdit, doorsAvailable, serverApi } from '../../state/access'
 import { useAppStore } from '../../state/appStore'
 import { AlertIcon, CameraIcon, CheckIcon, PlugIcon, PulseIcon, TrashIcon } from '../../ui/icons'
 import { CertificateCard } from './CertificateCard'
+import { ImportCard } from './ImportCard'
 import { DevicesCard, ViewerCard } from './DevicesCard'
 import { ModePicker } from './ModePicker'
 import { StatusLine, type StatusKind } from '../../ui/StatusLine'
@@ -118,6 +119,7 @@ export function SettingsPage({ onOpenStreams }: SettingsPageProps): JSX.Element 
           <ConnectionCard accessEnabled={settings.console.accessEnabled} />
         </ConsoleCard>
       )}
+      {server === null ? null : <ImportCard server={server} />}
       <AppVersion />
     </div>
   )

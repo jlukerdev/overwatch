@@ -6,6 +6,8 @@
 // live in memory. The `setup-code` command is another process, so it leaves its code's hash in
 // `<data>/setup-code.json`, which only someone with access to the host can write.
 //
+// A code is for a new device in some role, or for one known device that is to be paired again.
+//
 // The times in memory are on a clock that cannot be set: the first setup code is printed while a
 // Raspberry Pi may still be waiting for the right date, and must work before and after. Only the file
 // needs the wall clock, the one thing two processes share.
@@ -46,12 +48,17 @@ function newCode(): string {
   return code
 }
 
+/** What a code opens. */
+export type CodeFor = { readonly role: DeviceRole } | { readonly deviceId: string }
+
 export type Redeemed =
-  | { readonly ok: true; readonly role: DeviceRole }
-  | { readonly ok: false; readonly locked: boolean }
+  { readonly ok: true; readonly for: CodeFor } | { readonly ok: false; readonly locked: boolean }
 
 export interface Pairing {
-  createCode(role: DeviceRole): PairingCode
+  /** `role` is what the device will be: for a known one, what it is now. */
+  createCode(role: DeviceRole, deviceId?: string): PairingCode
+  /** The open codes for this device no longer work. */
+  cancelFor(deviceId: string): void
   /** Uses up a normalized code. */
   redeem(code: string): Promise<Redeemed>
 }
@@ -68,21 +75,28 @@ export interface PairingOptions {
 export function createPairing(options: PairingOptions): Pairing {
   const now = options.now ?? Date.now
   const elapsed = options.elapsed ?? (() => performance.now())
-  let open: { hash: Buffer; role: DeviceRole; until: number }[] = []
+  let open: { hash: Buffer; for: CodeFor; until: number }[] = []
   /** When each recent attempt was made that has not (yet) turned out right. */
   let attempts: number[] = []
   /** One at a time: two overlapping deletes of one file can both succeed (seen on macOS). */
   let claiming: Promise<boolean> = Promise.resolve(false)
 
   return {
-    createCode(role) {
+    createCode(role, deviceId) {
       const code = newCode()
       open = [
         ...open.filter((c) => c.until > elapsed()),
-        { hash: sha256(code), role, until: elapsed() + CODE_LIFETIME_MS },
+        {
+          hash: sha256(code),
+          for: deviceId === undefined ? { role } : { deviceId },
+          until: elapsed() + CODE_LIFETIME_MS,
+        },
       ]
       open = open.slice(-MAX_OPEN_CODES)
       return { code: formatPairingCode(code), role, expiresInMs: CODE_LIFETIME_MS }
+    },
+    cancelFor(deviceId) {
+      open = open.filter((c) => !('deviceId' in c.for && c.for.deviceId === deviceId))
     },
     async redeem(code) {
       const at = elapsed()
@@ -93,9 +107,9 @@ export function createPairing(options: PairingOptions): Pairing {
       if (attempts.length === MAX_FAILED_ATTEMPTS) {
         options.log.warn('[pairing] many pairing attempts; one more wrong code closes pairing')
       }
-      const succeed = (role: DeviceRole): Redeemed => {
+      const succeed = (what: CodeFor): Redeemed => {
         attempts.splice(attempts.indexOf(at), 1)
-        return { ok: true, role }
+        return { ok: true, for: what }
       }
 
       const hash = sha256(code)
@@ -103,10 +117,10 @@ export function createPairing(options: PairingOptions): Pairing {
       const match = open.find((c) => timingSafeEqual(c.hash, hash))
       if (match !== undefined) {
         open = open.filter((c) => c !== match)
-        return succeed(match.role)
+        return succeed(match.for)
       }
       claiming = claiming.then(() => claimSetupCode(options.dataDir, hash, now()))
-      if (await claiming) return succeed('editor')
+      if (await claiming) return succeed({ role: 'editor' })
       return { ok: false, locked: false }
     },
   }

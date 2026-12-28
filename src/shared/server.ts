@@ -104,6 +104,10 @@ export const DeviceSchema = z.object({
   lastSeenAt: z.number(),
   /** It has a page open right now. */
   online: z.boolean(),
+  /** False once unpaired: only its name, role and personal Views are kept, for pairing it again. */
+  paired: z.boolean(),
+  /** How many Views would be lost by deleting it. */
+  personalViews: z.number().int().nonnegative(),
 })
 export type Device = z.infer<typeof DeviceSchema>
 export const DeviceListSchema = z.array(DeviceSchema)
@@ -128,7 +132,18 @@ function call<Req extends z.ZodType, Value extends z.ZodType>(
 /** Editors only (DEV-2). Every mutation answers with the whole list. */
 export const DEVICE_CALLS = {
   list: call('/api/devices/list', z.object({}), DeviceListSchema),
-  createCode: call('/api/devices/code', z.object({ role: DeviceRoleSchema }), PairingCodeSchema),
+  /**
+   * For a new device, or, with `deviceId`, to pair a known one again: it keeps its record, role and
+   * personal Views, and whatever held its old session is signed out when the code is used.
+   */
+  createCode: call(
+    '/api/devices/code',
+    z.union([
+      z.strictObject({ role: DeviceRoleSchema }),
+      z.strictObject({ deviceId: DeviceIdSchema }),
+    ]),
+    PairingCodeSchema,
+  ),
   rename: call(
     '/api/devices/rename',
     z.object({ id: DeviceIdSchema, name: DeviceNameSchema }),
@@ -139,9 +154,31 @@ export const DEVICE_CALLS = {
     z.object({ id: DeviceIdSchema, role: DeviceRoleSchema }),
     DeviceListSchema,
   ),
-  /** Ends the device's session and closes its sockets at once. */
+  /** Unpairs: ends the device's session and closes its sockets at once. Its Views are kept. */
   revoke: call('/api/devices/revoke', z.object({ id: DeviceIdSchema }), DeviceListSchema),
+  /** Unpairs it and deletes its record and personal Views. */
+  remove: call('/api/devices/delete', z.object({ id: DeviceIdSchema }), DeviceListSchema),
 } as const
+
+/** What an import added. `skipped` were there already. */
+export const ImportResultSchema = z.object({
+  views: z.number().int().nonnegative(),
+  streams: z.number().int().nonnegative(),
+  doorLinks: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+})
+export type ImportResult = z.infer<typeof ImportResultSchema>
+
+/**
+ * Editors only. `text` is the desktop app's `config.json` as it is. Adds its Views (as global ones),
+ * RTSP stream names and door links, and replaces nothing. Never a key or a stream address: the file
+ * has none.
+ */
+export const IMPORT_CALL = call(
+  '/api/import',
+  z.object({ text: z.string().min(1).max(1_000_000) }),
+  ImportResultSchema,
+)
 
 /**
  * What the web client adds to `window` as `viewProtectServer`, next to `viewProtect`. Absent in the
@@ -152,8 +189,12 @@ export interface ViewProtectServerApi {
   readonly deviceName: string
   readonly role: DeviceRole
   listDevices(): Promise<IpcResult<Device[]>>
-  createPairingCode(input: { role: DeviceRole }): Promise<IpcResult<PairingCode>>
+  createPairingCode(
+    input: { role: DeviceRole } | { deviceId: string },
+  ): Promise<IpcResult<PairingCode>>
   renameDevice(input: { id: string; name: string }): Promise<IpcResult<Device[]>>
   setDeviceRole(input: { id: string; role: DeviceRole }): Promise<IpcResult<Device[]>>
   revokeDevice(input: { id: string }): Promise<IpcResult<Device[]>>
+  deleteDevice(input: { id: string }): Promise<IpcResult<Device[]>>
+  importConfig(input: { text: string }): Promise<IpcResult<ImportResult>>
 }

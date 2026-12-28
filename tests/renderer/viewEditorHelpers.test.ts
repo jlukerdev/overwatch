@@ -14,9 +14,7 @@ import {
   parseCellIndex,
   resizeDropsCameras,
   startDraft,
-  saveOver,
   syncDraft,
-  VIEW_CHANGED_ELSEWHERE,
 } from '../../src/renderer/src/features/viewEditor/viewEditorHelpers'
 
 function view(name = 'Front', cols = 2, rows = 2): View {
@@ -73,18 +71,6 @@ describe('syncDraft', () => {
     const next = syncDraft({ base: before, draft }, stored)
     expect(next).toEqual({ base: stored, draft: stored })
     expect(next.draft).toBe(stored)
-  })
-})
-
-describe('saveOver', () => {
-  it('saves over the View the draft was started from, and refuses any other version', () => {
-    const base = view()
-    const next = { ...base, name: 'Edited' }
-    expect(saveOver(base, next)(structuredClone(base))).toBe(next)
-    expect(saveOver(base, next)({ ...base, gap: 8 })).toEqual({
-      ok: false,
-      reason: VIEW_CHANGED_ELSEWHERE,
-    })
   })
 })
 

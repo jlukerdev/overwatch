@@ -14,6 +14,7 @@ import {
   API_PATHS,
   CallInputSchema,
   DEVICE_CALLS,
+  IMPORT_CALL,
   PairInputSchema,
   type Device,
   type EventMessage,
@@ -23,7 +24,7 @@ import { isStreamName, SERVER_STREAM_PATH_PREFIX } from '@shared/streams'
 import { wireParse, wireStringify } from '@shared/wire'
 import type { z } from 'zod'
 import type { Core } from '../core/core'
-import type { Calls } from './calls'
+import type { Calls, Tell } from './calls'
 import type { Certificates, KeyAndCert } from './certificates'
 import { createConnections } from './connections'
 import { DeviceError, type DeviceRecord, type DeviceStore } from './devices'
@@ -31,7 +32,7 @@ import { createEventsHub } from './events'
 import { isOwnOrigin } from './hosts'
 import { errorText, type ServerLog } from './log'
 import type { Pairing } from './pairing'
-import { changesState, editorsOnly } from './policy'
+import { editorsOnly } from './policy'
 import type { StaticFiles } from './staticFiles'
 import { proxyStream, refuseUpgrade } from './streamProxy'
 
@@ -92,10 +93,15 @@ const refuse = (status: number, kind: IpcErrorKind, message: string): Answer =>
   answer(status, ipcFail(kind, message))
 
 const UNPAIRED = refuse(401, 'auth', 'This device is not paired with OverWatch.')
-const REVOKE_NOT_SAVED =
-  'The device is removed and cannot open OverWatch now, but that could not be saved yet. OverWatch ' +
-  'keeps trying. If the server restarts before it is saved, the device is paired again. Check that ' +
-  "the server's disk is not full."
+const notSaved = (done: string, undone: string): Answer =>
+  refuse(
+    500,
+    'internal',
+    `The device is ${done} and cannot open OverWatch now, but that could not be saved yet. ` +
+      `OverWatch keeps trying. If the server restarts before it is saved, the device is ${undone}. ` +
+      "Check that the server's disk is not full.",
+  )
+const WRONG_CODE = refuse(400, 'bad-request', 'That code is not right, or it is no longer valid.')
 
 function sessionToken(req: IncomingMessage): string | null {
   for (const part of (req.headers.cookie ?? '').split(';')) {
@@ -155,13 +161,15 @@ export function createHttpServer(options: HttpServerOptions): HttpServer {
   })
 
   const deviceList = (): Device[] =>
-    devices.list().map(({ id, name, role, pairedAt, lastSeenAt }) => ({
+    devices.list().map(({ id, name, role, pairedAt, lastSeenAt, tokenHash, personalViews }) => ({
       id,
       name,
       role,
       pairedAt,
       lastSeenAt,
       online: hub.isOnline(id),
+      paired: tokenHash !== null,
+      personalViews: Object.values(personalViews).reduce((sum, views) => sum + views.length, 0),
     }))
 
   const deviceOf = (req: IncomingMessage): DeviceRecord | null => {
@@ -197,12 +205,31 @@ export function createHttpServer(options: HttpServerOptions): HttpServer {
       if (!redeemed.ok) {
         return redeemed.locked
           ? refuse(429, 'rate-limit', 'Too many wrong codes. Wait 10 minutes and try again.')
-          : refuse(400, 'bad-request', 'That code is not right, or it is no longer valid.')
+          : WRONG_CODE
       }
-      const { device, token } = await devices.add({ name, role: redeemed.role })
+      if ('deviceId' in redeemed.for) return pairAgain(redeemed.for.deviceId, name)
+      const { device, token } = await devices.add({ name, role: redeemed.for.role })
       log.info(`[devices] paired ${JSON.stringify(name)} (${device.role}, ${device.id})`)
       return answer(200, ipcOk(sessionInfo(device)), token)
     })
+
+  async function pairAgain(id: string, name: string): Promise<Answer> {
+    const paired = await devices
+      .pairAgain(id, name, () => {
+        connections.endDevice(id)
+        // A second code for it would sign this browser out again.
+        pairing.cancelFor(id)
+      })
+      .catch((err: unknown) => {
+        // Deleted since the code was used up: to whoever holds it, a code that no longer works.
+        if (err instanceof DeviceError) return null
+        throw err
+      })
+    if (paired === null) return WRONG_CODE
+    const { device, token } = paired
+    log.info(`[devices] paired again: ${JSON.stringify(name)} (${device.role}, ${id})`)
+    return answer(200, ipcOk(sessionInfo(device)), token)
+  }
 
   /** Editors only; the caller has checked. `by` is for the log. */
   async function deviceCall(path: string, raw: unknown, by: DeviceRecord): Promise<Answer | null> {
@@ -214,9 +241,13 @@ export function createHttpServer(options: HttpServerOptions): HttpServer {
       case DEVICE_CALLS.list.path:
         return withInput(DEVICE_CALLS.list.request, raw, () => answer(200, ipcOk(deviceList())))
       case DEVICE_CALLS.createCode.path:
-        return withInput(DEVICE_CALLS.createCode.request, raw, ({ role }) =>
-          answer(200, ipcOk(pairing.createCode(role))),
-        )
+        return withInput(DEVICE_CALLS.createCode.request, raw, (input) => {
+          if ('role' in input) return answer(200, ipcOk(pairing.createCode(input.role)))
+          const device = devices.find(input.deviceId)
+          return device === null
+            ? refuse(400, 'not-found', 'That device no longer exists.')
+            : answer(200, ipcOk(pairing.createCode(device.role, device.id)))
+        })
       case DEVICE_CALLS.rename.path:
         return withInput(DEVICE_CALLS.rename.request, raw, async ({ id, name }) => {
           await devices.rename(id, name)
@@ -235,12 +266,27 @@ export function createHttpServer(options: HttpServerOptions): HttpServer {
           const saved = await devices.revoke(id, () => {
             connections.endDevice(id)
           })
-          const done = changed('revoked', id)
-          return saved ? done : refuse(500, 'internal', REVOKE_NOT_SAVED)
+          const done = changed('unpaired', id)
+          return saved ? done : notSaved('unpaired', 'paired again')
+        })
+      case DEVICE_CALLS.remove.path:
+        return withInput(DEVICE_CALLS.remove.request, raw, async ({ id }) => {
+          const saved = await devices.remove(id, () => {
+            connections.endDevice(id)
+            pairing.cancelFor(id)
+          })
+          const done = changed('deleted', id)
+          return saved ? done : notSaved('deleted', 'back')
         })
       default:
         return null
     }
+  }
+
+  /** To the caller's pages too: a request does not say which of them it came from. */
+  function stateChanged(tell: Tell, by: DeviceRecord): void {
+    if (tell === 'nobody') return
+    hub.broadcast(IPC_EVENTS.stateChanged.channel, null, tell === 'own' ? by.id : undefined)
   }
 
   async function post(req: IncomingMessage, path: string): Promise<Answer> {
@@ -275,13 +321,20 @@ export function createHttpServer(options: HttpServerOptions): HttpServer {
     if (device === null) return UNPAIRED
     if (path === API_PATHS.call) {
       return withInput(CallInputSchema, raw, async (input) => {
-        const result = await calls(device, input)
-        // To the caller's pages too: a request does not say which of them it came from.
-        if (result.ok && changesState(input.channel)) {
-          hub.broadcast(IPC_EVENTS.stateChanged.channel, null)
-        }
+        const { result, tell } = await calls.call(device, input)
+        stateChanged(tell, device)
         return answer(200, result)
       })
+    }
+    if (path === IMPORT_CALL.path) {
+      if (device.role !== 'editor') return answer(403, editorsOnly())
+      const input = IMPORT_CALL.request.safeParse(raw)
+      if (!input.success) {
+        return refuse(400, 'invalid-request', 'The file is empty or too large to be a config.json.')
+      }
+      const { result, tell } = await calls.importConfig(device, input.data.text)
+      stateChanged(tell, device)
+      return answer(result.ok ? 200 : 400, result)
     }
     if (path.startsWith('/api/devices/')) {
       if (device.role !== 'editor') return answer(403, editorsOnly())

@@ -227,6 +227,15 @@ describe('createServerApi', () => {
     expect(changed).toHaveBeenCalledTimes(1)
   })
 
+  it('ends the page when this device deletes itself, not another one', async () => {
+    const changed = vi.fn()
+    const api = createServerApi(session, () => Promise.resolve(ipcOk([])), changed)
+    await api.deleteDevice({ id: '3f1c6a52-8a0e-4c1b-9d55-0c5b8f4a1e02' })
+    expect(changed).not.toHaveBeenCalled()
+    await api.deleteDevice({ id: OWN })
+    expect(changed).toHaveBeenCalledTimes(1)
+  })
+
   it('never rejects', async () => {
     const api = createServerApi(
       session,

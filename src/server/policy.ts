@@ -6,11 +6,13 @@ import type { DeviceRole } from '@shared/server'
 export type CallName = keyof typeof IPC
 
 /**
- * `editor`: an Editor's change, which the other pages are told about (`changesState`). `editorOnly`: an
+ * `own`: a setting in the caller's own device record, which only its own pages are told about. `views`:
+ * its own Views are its own, global ones an Editor's (./calls.ts decides, per change). `editor`: an
+ * Editor's change, which every page is told about. `editorOnly`: an
  * Editor's call that changes nothing they show. `browser`: the page answers it itself. `doors`: for
  * everyone, but not before F2.0.0-5.
  */
-type CallPolicy = 'everyone' | 'editor' | 'editorOnly' | 'browser' | 'doors'
+type CallPolicy = 'everyone' | 'own' | 'views' | 'editor' | 'editorOnly' | 'browser' | 'doors'
 
 export const CALL_POLICY: Readonly<Record<CallName, CallPolicy>> = {
   getState: 'everyone',
@@ -18,6 +20,7 @@ export const CALL_POLICY: Readonly<Record<CallName, CallPolicy>> = {
   snapshot: 'everyone',
   ensureStream: 'everyone',
   cameraStreamQualities: 'everyone',
+  // Its own too, but two pages of one device may well show different Views.
   setLastView: 'everyone',
   setConsole: 'editor',
   setSecret: 'editor',
@@ -28,15 +31,15 @@ export const CALL_POLICY: Readonly<Record<CallName, CallPolicy>> = {
   testConnection: 'editorOnly',
   // Its outcome is the connection status, which has its own event.
   connect: 'editorOnly',
-  setViews: 'editor',
-  setDefaultView: 'editor',
+  changeViews: 'views',
+  setDefaultView: 'own',
   setMode: 'editor',
   saveRtspStream: 'editor',
   deleteRtspStream: 'editor',
   setStreams: 'editor',
   setDoorLinks: 'editor',
   setAccessPolling: 'editor',
-  setLaunchFullScreen: 'editor',
+  setLaunchFullScreen: 'own',
   setViewVisible: 'browser',
   setFullScreen: 'browser',
   unlockDoor: 'doors',
@@ -79,12 +82,6 @@ export function isEventSent(channel: string): boolean {
   return SENT_EVENTS.has(channel)
 }
 
-/** After this call succeeded, a page that shows the state shows an old one. */
-export function changesState(channel: string): boolean {
-  const name = callName(channel)
-  return name !== null && CALL_POLICY[name] === 'editor'
-}
-
 export function editorsOnly(): IpcResult<never> {
   return ipcFail('disabled', 'Only an Editor device can change this.')
 }
@@ -93,6 +90,8 @@ export function editorsOnly(): IpcResult<never> {
 export function refuseCall(name: CallName, role: DeviceRole): IpcResult<never> | null {
   switch (CALL_POLICY[name]) {
     case 'everyone':
+    case 'own':
+    case 'views':
       return null
     case 'editor':
     case 'editorOnly':

@@ -1,32 +1,28 @@
 // P3.1: the renderer's View store (src/renderer/src/state/viewsStore.ts; VIEW-3, VIEW-4, VIEW-6).
 //
 // The pure list operations are tested directly. The actions are tested against a fake bridge that
-// behaves like main — it validates with the real `SetViewsInputSchema`, stores the pair and answers
-// with the whole `AppState` — because the point of the store is that it keeps no copy of its own:
+// behaves like a host: it validates with the real `ChangeViewsInputSchema`, applies the change with
+// the real `applyViewChange` and answers with the whole `AppState` — because the point of the store is that it keeps no copy of its own:
 // what a test reads back must be what came back over the bridge and was folded into the app store.
 //
 // No jsdom (vitest.config.mts): the fake is installed on `globalThis.window`, as in
 // appStore.test.ts.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  SetViewsInputSchema,
+  ChangeViewsInputSchema,
   ipcFail,
   type AppState,
   type IpcResult,
   type ViewProtectApi,
 } from '@shared/ipc'
-import { CellSchema, type Camera, type View } from '@shared/models'
+import { CellSchema, ViewSchema, type Camera, type View } from '@shared/models'
+import { applyViewChange, changedViewId } from '@shared/viewChanges'
 import { LAYOUT_PRESETS, mergeCells, uniformCells } from '@shared/viewLayout'
 import { useAppStore } from '../../src/renderer/src/state/appStore'
 import {
-  activeAfterDelete,
   createViewFromPreset,
   defaultAfterToggle,
-  deleteViewIn,
-  duplicateViewIn,
   neighbourAfterDelete,
-  renameViewIn,
-  reorderViewsIn,
   resolveActiveView,
   selectionNeedsStore,
   selectActiveView,
@@ -35,6 +31,7 @@ import {
   STARTER_VIEW_NAME,
   starterCameraIds,
   starterPreset,
+  viewGroups,
   viewsActions,
 } from '../../src/renderer/src/state/viewsStore'
 
@@ -127,35 +124,6 @@ describe('selectionNeedsStore (VIEW-6)', () => {
 describe('list operations (VIEW-3)', () => {
   const views = [view('a'), view('b'), view('c')]
 
-  it('renames one View and leaves the others as the same objects', () => {
-    const next = renameViewIn(views, 'b', 'Driveway')
-    expect(next.map((v) => v.name)).toEqual(['View a', 'Driveway', 'View c'])
-    expect(next[0]).toBe(views[0])
-  })
-
-  it('duplicates right after the original, as a deep copy under a new id', () => {
-    const next = duplicateViewIn(views, 'a', 'a2')
-    expect(ids(next)).toEqual(['a', 'a2', 'b', 'c'])
-    expect(next[1]?.name).toBe('View a copy')
-    expect(next[1]?.cells).toEqual(views[0]?.cells)
-    expect(next[1]?.cells).not.toBe(views[0]?.cells)
-    expect(next[1]?.cells[0]).not.toBe(views[0]?.cells[0])
-    expect(ids(duplicateViewIn(views, 'nope', 'x'))).toEqual(['a', 'b', 'c'])
-  })
-
-  it('deletes one View', () => {
-    expect(ids(deleteViewIn(views, 'b'))).toEqual(['a', 'c'])
-  })
-
-  it('reorders by index, and refuses an index out of range', () => {
-    expect(ids(reorderViewsIn(views, 0, 2) ?? [])).toEqual(['b', 'c', 'a'])
-    expect(ids(reorderViewsIn(views, 2, 0) ?? [])).toEqual(['c', 'a', 'b'])
-    expect(ids(reorderViewsIn(views, 1, 1) ?? [])).toEqual(['a', 'b', 'c'])
-    expect(reorderViewsIn(views, 0, 3)).toBeNull()
-    expect(reorderViewsIn(views, -1, 0)).toBeNull()
-    expect(reorderViewsIn(views, 0.5, 1)).toBeNull()
-  })
-
   it('picks the next View as the neighbour, or the previous one for the last', () => {
     expect(neighbourAfterDelete(views, 'a')).toBe('b')
     expect(neighbourAfterDelete(views, 'b')).toBe('c')
@@ -164,24 +132,27 @@ describe('list operations (VIEW-3)', () => {
     expect(neighbourAfterDelete(views, 'nope')).toBeNull()
   })
 
-  it('moves the active View only when the effective active one is deleted', () => {
-    expect(activeAfterDelete(views, 'b', 'b')).toBe('c')
-    expect(activeAfterDelete(views, 'b', 'a')).toBe('b')
-    // A dangling id means the user is looking at the first View: deleting it moves them on...
-    expect(activeAfterDelete(views, 'gone', 'a')).toBe('b')
-    // ...and deleting another one heals the dangling id to what they were looking at.
-    expect(activeAfterDelete(views, 'gone', 'c')).toBe('a')
-    expect(activeAfterDelete([view('only')], 'only', 'only')).toBeNull()
+  it('stays in the deleted View’s own group while it has another View (DEV-3)', () => {
+    expect(neighbourAfterDelete(views, 'b', ['c'])).toBe('a')
+    expect(neighbourAfterDelete(views, 'c', ['c'])).toBe('a')
+    expect(neighbourAfterDelete(views, 'b', ['b', 'c'])).toBe('c')
+  })
+
+  it('splits a server’s list in two and counts through both', () => {
+    expect(viewGroups(views, undefined)).toBeNull()
+    const groups = viewGroups(views, ['c'])
+    expect(groups?.map((g) => [g.scope, ids(g.views), g.start])).toEqual([
+      ['global', ['a', 'b'], 0],
+      ['personal', ['c'], 2],
+    ])
+    expect(viewGroups([], [])?.map((g) => g.views.length)).toEqual([0, 0])
   })
 
   it('creates a valid empty View from any preset', () => {
     for (const preset of LAYOUT_PRESETS) {
       const created = createViewFromPreset('id-1', 'New', preset)
       expect(created).toMatchObject({ cols: preset.cols, rows: preset.rows, gap: 0 })
-      expect(
-        SetViewsInputSchema.safeParse({ views: [created], lastViewId: 'id-1', mode: 'protect' })
-          .success,
-      ).toBe(true)
+      expect(ViewSchema.safeParse(created).success).toBe(true)
     }
   })
 })
@@ -230,10 +201,7 @@ describe('starter View (the Live screen’s "Create a View")', () => {
       [1, 1, ['c5']],
       [1, 2, []],
     ])
-    expect(
-      SetViewsInputSchema.safeParse({ views: [created], lastViewId: 'id-1', mode: 'protect' })
-        .success,
-    ).toBe(true)
+    expect(ViewSchema.safeParse(created).success).toBe(true)
   })
 
   it('a starter View for 20 cameras shows the first 16', () => {
@@ -253,44 +221,65 @@ describe('starter View (the Live screen’s "Create a View")', () => {
 interface FakeMain {
   views: View[]
   lastViewId: string | null
-  setViews: ReturnType<typeof vi.fn<ViewProtectApi['setViews']>>
+  /** As on a server; `undefined` is the desktop. */
+  personalViewIds: string[] | undefined
+  changeViews: ReturnType<typeof vi.fn<ViewProtectApi['changeViews']>>
   setLastView: ReturnType<typeof vi.fn<ViewProtectApi['setLastView']>>
   defaultViewId: string | null
   setDefaultView: ReturnType<typeof vi.fn<ViewProtectApi['setDefaultView']>>
 }
 
 /** A bridge that does what main's handlers do: validate, store, answer with the whole state. */
-function installFakeMain(initial: View[], lastViewId: string | null): FakeMain {
+function installFakeMain(
+  initial: View[],
+  lastViewId: string | null,
+  personalViewIds?: string[],
+): FakeMain {
   const main: FakeMain = {
     views: initial,
     lastViewId,
-    setViews: vi.fn<ViewProtectApi['setViews']>(),
+    personalViewIds,
+    changeViews: vi.fn<ViewProtectApi['changeViews']>(),
     setLastView: vi.fn<ViewProtectApi['setLastView']>(),
     defaultViewId: null,
     setDefaultView: vi.fn<ViewProtectApi['setDefaultView']>(),
   }
-  main.setViews.mockImplementation((input): Promise<IpcResult<AppState>> => {
-    const parsed = SetViewsInputSchema.safeParse(input)
+  const answer = (): Promise<IpcResult<AppState>> =>
+    Promise.resolve({
+      ok: true,
+      value: {
+        ...appState(main.views, main.lastViewId, main.defaultViewId),
+        ...(main.personalViewIds === undefined ? {} : { personalViewIds: main.personalViewIds }),
+      },
+    })
+  main.changeViews.mockImplementation((input): Promise<IpcResult<AppState>> => {
+    const parsed = ChangeViewsInputSchema.safeParse(input)
     if (!parsed.success) {
       return Promise.resolve(ipcFail('invalid-request', parsed.error.issues[0]?.message ?? ''))
     }
-    main.views = parsed.data.views
-    main.lastViewId = parsed.data.lastViewId
-    const answer = appState(main.views, main.lastViewId, main.defaultViewId)
-    return Promise.resolve({ ok: true, value: answer })
+    const { change, lastViewId: next } = parsed.data
+    const own = main.personalViewIds ?? []
+    const personal =
+      change.kind === 'add' ? change.scope === 'personal' : own.includes(changedViewId(change))
+    const mine = main.views.filter((v) => own.includes(v.id))
+    const rest = main.views.filter((v) => !own.includes(v.id))
+    const result = applyViewChange(personal ? mine : rest, change)
+    if (!result.ok) return Promise.resolve(ipcFail(result.kind, result.reason))
+    main.views = personal ? [...rest, ...result.views] : [...result.views, ...mine]
+    if (personal) main.personalViewIds = ids(result.views)
+    if (next !== undefined) main.lastViewId = next
+    return answer()
   })
   main.setLastView.mockImplementation((input): Promise<IpcResult<AppState>> => {
     main.lastViewId = input.viewId
-    const answer = appState(main.views, main.lastViewId, main.defaultViewId)
-    return Promise.resolve({ ok: true, value: answer })
+    return answer()
   })
   main.setDefaultView.mockImplementation((input): Promise<IpcResult<AppState>> => {
     main.defaultViewId = input.defaultViewId
-    const answer = appState(main.views, main.lastViewId, main.defaultViewId)
-    return Promise.resolve({ ok: true, value: answer })
+    return answer()
   })
   const api = {
-    setViews: main.setViews,
+    changeViews: main.changeViews,
     setLastView: main.setLastView,
     setDefaultView: main.setDefaultView,
   } as unknown as ViewProtectApi
@@ -299,7 +288,11 @@ function installFakeMain(initial: View[], lastViewId: string | null): FakeMain {
     configurable: true,
     writable: true,
   })
-  useAppStore.setState({ phase: 'ready', settings: appState(initial, lastViewId).settings })
+  useAppStore.setState({
+    phase: 'ready',
+    settings: appState(initial, lastViewId).settings,
+    personalViewIds,
+  })
   return main
 }
 
@@ -338,7 +331,7 @@ describe('viewsActions', () => {
     const preset = LAYOUT_PRESETS.find((p) => p.id === '1+5')
     const result = await viewsActions.createView('  Front  ', preset)
     expect(result.ok).toBe(true)
-    expect(main.setViews).toHaveBeenCalledTimes(1)
+    expect(main.changeViews).toHaveBeenCalledTimes(1)
     expect(ids(storeViews())).toEqual(['a', '00000000-0000-4000-8000-000000000001'])
     expect(storeActive()).toMatchObject({ name: 'Front', cols: 3, rows: 3 })
     expect(storeActive()?.cells).toHaveLength(6)
@@ -362,7 +355,7 @@ describe('viewsActions', () => {
     // An empty name fails ViewSchema at the boundary.
     const result = await viewsActions.renameView('a', '   ')
     expect(result.ok).toBe(false)
-    expect(main.setViews).toHaveBeenCalledTimes(1)
+    expect(main.changeViews).toHaveBeenCalledTimes(1)
     expect(storeViews()[0]?.name).toBe('View a')
   })
 
@@ -378,7 +371,7 @@ describe('viewsActions', () => {
     const main = installFakeMain([view('a')], 'a')
     const result = await viewsActions.reorderViews(0, 1)
     expect(result).toMatchObject({ ok: false, error: { kind: 'bad-request' } })
-    expect(main.setViews).not.toHaveBeenCalled()
+    expect(main.changeViews).not.toHaveBeenCalled()
   })
 
   it('duplicateView inserts the copy after the original and switches to it', async () => {
@@ -418,7 +411,7 @@ describe('viewsActions', () => {
     ]) {
       expect(result).toMatchObject({ ok: false, error: { kind: 'not-found' } })
     }
-    expect(main.setViews).not.toHaveBeenCalled()
+    expect(main.changeViews).not.toHaveBeenCalled()
     expect(main.setLastView).not.toHaveBeenCalled()
   })
 
@@ -444,13 +437,13 @@ describe('viewsActions', () => {
     await viewsActions.updateView('a', (v) =>
       mergeCells(v, { col: 0, row: 0, colSpan: 2, rowSpan: 2 }),
     )
-    main.setViews.mockClear()
+    main.changeViews.mockClear()
     const result = await viewsActions.updateView('a', (v) =>
       mergeCells(v, { col: 1, row: 0, colSpan: 2, rowSpan: 1 }),
     )
     expect(result).toMatchObject({ ok: false, error: { kind: 'bad-request' } })
     if (!result.ok) expect(result.error.message).toContain('only partly inside')
-    expect(main.setViews).not.toHaveBeenCalled()
+    expect(main.changeViews).not.toHaveBeenCalled()
   })
 
   it('updateView cannot save a View that breaks the tiling rule', async () => {
@@ -476,12 +469,82 @@ describe('viewsActions', () => {
     expect(storeActive()).toEqual(before)
   })
 
+  it('sends one change, and moves the active View only when it has to', async () => {
+    const main = installFakeMain([view('a'), view('b'), view('c')], 'b')
+    const sent = (): unknown => main.changeViews.mock.calls.at(-1)?.[0]
+    await viewsActions.reorderViews(0, 2)
+    expect(sent()).toEqual({ mode: 'protect', change: { kind: 'move', id: 'a', before: null } })
+    await viewsActions.reorderViews(2, 1)
+    expect(sent()).toEqual({ mode: 'protect', change: { kind: 'move', id: 'a', before: 'c' } })
+    expect(ids(storeViews())).toEqual(['b', 'a', 'c'])
+    await viewsActions.deleteView('a')
+    expect(sent()).toEqual({ mode: 'protect', change: { kind: 'delete', id: 'a' } })
+    await viewsActions.deleteView('b')
+    expect(sent()).toEqual({
+      mode: 'protect',
+      change: { kind: 'delete', id: 'b' },
+      lastViewId: 'c',
+    })
+  })
+
+  it('keeps another device’s change to another View (one change, not the list)', async () => {
+    const main = installFakeMain([view('a'), view('b')], 'a')
+    main.views = [view('a'), { ...view('b'), name: 'Changed elsewhere' }, view('c')]
+    expect((await viewsActions.renameView('a', 'Mine')).ok).toBe(true)
+    expect(storeViews().map((v) => v.name)).toEqual(['Mine', 'Changed elsewhere', 'View c'])
+  })
+
+  it('saveView is refused when the View is no longer the one the draft came from', async () => {
+    const main = installFakeMain([view('a')], 'a')
+    const base = view('a')
+    const elsewhere = { ...base, gap: 8 }
+    main.views = [elsewhere]
+    // The page has already heard of the change: the draft's base decides, not the store.
+    const { settings } = useAppStore.getState()
+    if (settings === null) throw new Error('not loaded')
+    useAppStore.setState({ settings: { ...settings, views: [elsewhere] } })
+    expect((await viewsActions.saveView(base, { ...base, name: 'Mine' })).ok).toBe(false)
+    expect(main.views).toEqual([elsewhere])
+    main.views = [base]
+    expect((await viewsActions.saveView(base, { ...base, name: 'Mine' })).ok).toBe(true)
+    expect(main.views[0]?.name).toBe('Mine')
+  })
+
+  it('makes, copies and moves Views within their scope (DEV-3)', async () => {
+    const main = installFakeMain([view('a'), view('b'), view('p')], 'a', ['p'])
+    await viewsActions.createView('Own', undefined, undefined, 'personal')
+    expect(storeActive()?.name).toBe('Own')
+    expect(useAppStore.getState().personalViewIds).toHaveLength(2)
+    await viewsActions.copyView('a', 'personal')
+    expect(storeActive()?.name).toBe('View a')
+    expect(storeActive()?.id).not.toBe('a')
+    expect(main.personalViewIds).toHaveLength(3)
+    await viewsActions.duplicateView('p')
+    expect(storeViews().map((v) => v.name)).toEqual([
+      'View a',
+      'View b',
+      'View p',
+      'View p copy',
+      'Own',
+      'View a',
+    ])
+    await viewsActions.copyView('p', 'global')
+    expect(storeViews()[2]?.name).toBe('View p')
+    main.changeViews.mockClear()
+    // Over the border between the two lists: refused here, nothing sent.
+    expect((await viewsActions.reorderViews(2, 3)).ok).toBe(false)
+    expect(main.changeViews).not.toHaveBeenCalled()
+    // To the end of the global list, right before the first personal View.
+    expect((await viewsActions.reorderViews(0, 2)).ok).toBe(true)
+    expect(storeViews()[2]?.id).toBe('a')
+  })
+
   it('setActiveView sends only the id', async () => {
     const main = installFakeMain([view('a'), view('b')], 'a')
     const result = await viewsActions.setActiveView('b')
     expect(result.ok).toBe(true)
     expect(main.setLastView).toHaveBeenCalledWith({ viewId: 'b', mode: 'protect' })
-    expect(main.setViews).not.toHaveBeenCalled()
+    expect(main.changeViews).not.toHaveBeenCalled()
     expect(storeActive()?.id).toBe('b')
   })
 
@@ -492,7 +555,7 @@ describe('viewsActions', () => {
     if (settings === null) throw new Error('not loaded')
     useAppStore.setState({ settings: { ...settings, mode: 'rtsp' } })
     expect((await viewsActions.renameView('a', 'Garage')).ok).toBe(true)
-    expect(main.setViews.mock.calls[0]?.[0]).toMatchObject({ mode: 'rtsp', lastViewId: 'a' })
+    expect(main.changeViews.mock.calls[0]?.[0]).toMatchObject({ mode: 'rtsp' })
     // The answer folded in Protect mode (the fake main's): the next write says so.
     expect((await viewsActions.setActiveView('b')).ok).toBe(true)
     expect(main.setLastView).toHaveBeenCalledWith({ viewId: 'b', mode: 'protect' })
@@ -572,7 +635,7 @@ describe('the default View (VIEW-9)', () => {
     const result = await viewsActions.setDefaultView('b')
     expect(result.ok).toBe(true)
     expect(main.setDefaultView).toHaveBeenCalledWith({ defaultViewId: 'b', mode: 'protect' })
-    expect(main.setViews).not.toHaveBeenCalled()
+    expect(main.changeViews).not.toHaveBeenCalled()
     expect(selectDefaultViewId(useAppStore.getState())).toBe('b')
     // The active View does not move.
     expect(storeActive()?.id).toBe('a')

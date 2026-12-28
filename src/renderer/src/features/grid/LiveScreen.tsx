@@ -59,7 +59,7 @@
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import type { ConnectionStatus } from '@shared/ipc'
 import type { View } from '@shared/models'
-import { canEdit } from '../../state/access'
+import { canEdit, serverApi } from '../../state/access'
 import { useAppStore } from '../../state/appStore'
 import { cameraListBody, setupGaps } from '../../state/camerasStore'
 import {
@@ -161,6 +161,12 @@ function LiveWall({
     ;(focusMode ? exitButton : enterButton).current?.focus()
   }, [focusMode])
   const exit = focusExitControl(fullScreen)
+  // A browser can open in focus mode (WIN-3): the way out is shown at once there too. Without a
+  // pointer that hovers, i.e. on an iPad, it always is (grid.css).
+  const startedInFocus = useRef(focusMode && serverApi() !== null)
+  useEffect(() => {
+    if (startedInFocus.current) revealExit()
+  }, [revealExit])
 
   const setFocusModeByButton = (on: boolean): void => {
     handFocus.current = true
@@ -214,6 +220,7 @@ function LiveWall({
     <section
       className={focusMode ? 'liveScreen liveScreen--focus' : 'liveScreen'}
       onPointerMove={focusMode ? revealExit : undefined}
+      onPointerDown={focusMode ? revealExit : undefined}
     >
       <ViewSwitcher
         views={views}
@@ -395,13 +402,15 @@ function consoleNotReady(
  * cap), in the camera list's order, on the smallest uniform layout that holds them.
  */
 function NoViews({ cameraIds }: { readonly cameraIds: readonly string[] }): JSX.Element {
+  // DEV-3: a View-only device can only make a View of its own.
+  const scope = canEdit() ? 'global' : 'personal'
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const create = (): void => {
     setPending(true)
     setError(null)
     void viewsActions
-      .createView(STARTER_VIEW_NAME, starterPreset(cameraIds.length), cameraIds)
+      .createView(STARTER_VIEW_NAME, starterPreset(cameraIds.length), cameraIds, scope)
       .then((result) => {
         // On success this component unmounts (there is a View now); only a failure stays to read.
         if (!result.ok) {
@@ -410,21 +419,21 @@ function NoViews({ cameraIds }: { readonly cameraIds: readonly string[] }): JSX.
         }
       })
   }
-  if (!canEdit()) {
-    return (
-      <EmptyState
-        icon={<GridIcon />}
-        title="No Views yet"
-        hint="A View is a grid of cameras. An Editor device can create one."
-      />
-    )
-  }
   return (
     <EmptyState
       icon={<GridIcon />}
       title="No Views yet"
-      hint="A View is a grid of cameras. Start with one that shows all of them; you can change its layout later."
-      action={{ label: 'Create a View', icon: <PlusIcon />, onClick: create, disabled: pending }}
+      hint={
+        scope === 'personal'
+          ? 'A View is a grid of cameras. You can make one that only this device shows.'
+          : 'A View is a grid of cameras. Start with one that shows all of them; you can change its layout later.'
+      }
+      action={{
+        label: scope === 'personal' ? 'Create a personal View' : 'Create a View',
+        icon: <PlusIcon />,
+        onClick: create,
+        disabled: pending,
+      }}
       error={error}
     />
   )

@@ -35,7 +35,7 @@ import {
   type SetAccessPollingInput,
   type SetDoorLinksInput,
   type SetStreamsInput,
-  type SetViewsInput,
+  type ChangeViewsInput,
   type Settings,
   type SnapshotInput,
   type SnapshotResult,
@@ -65,6 +65,8 @@ export interface AppStoreState {
   cameras: Camera[]
   /** OverWatch Server only: what a save of `settings`' Views or door links is based on. */
   revisions: AppState['revisions']
+  /** OverWatch Server only (DEV-3): which of `settings.views` are this device's own. */
+  personalViewIds: AppState['personalViewIds']
   /**
    * DOOR-6: the lock state of the linked doors main currently knows, by Access door id. A linked
    * door that is missing is **unknown** and is drawn neutral (features/door/doorState.ts). Always
@@ -121,7 +123,7 @@ export interface AppStoreState {
    * VIEW-3/6: persist a new View list and active View. Called by the View store (viewsStore.ts),
    * which computes the list; this only sends it and folds the answer, like every other mutation.
    */
-  setViews: (input: SetViewsInput) => Promise<IpcResult<AppState>>
+  changeViews: (input: ChangeViewsInput) => Promise<IpcResult<AppState>>
   /**
    * VIEW-4/6: switch the active View. `mode` is the app mode of the list `viewId` was picked from
    * (MODE-4), refused by main once it is no longer the stored mode.
@@ -294,6 +296,7 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
     connection: null,
     cameras: [],
     revisions: undefined,
+    personalViewIds: undefined,
     doorStates: NO_DOOR_STATES,
     doorsScreen: NO_DOORS_SCREEN,
     fullScreen: false,
@@ -325,6 +328,7 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
           keystorePlainText: snapshot.keystorePlainText,
           secretsStored: snapshot.secretsStored,
           revisions: snapshot.revisions,
+          personalViewIds: snapshot.personalViewIds,
         })
         return
       }
@@ -412,7 +416,7 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
     snapshot: async (input) => bridge().snapshot(input),
     cameraStreamQualities: async (cameraId) => bridge().cameraStreamQualities({ cameraId }),
     setStreams: (input) => mutate(() => bridge().setStreams(input)),
-    setViews: (input) => mutate(() => bridge().setViews(based(input, get().revisions?.views))),
+    changeViews: (input) => mutate(() => bridge().changeViews(input)),
     setLastView: (viewId, mode) => mutate(() => bridge().setLastView({ viewId, mode })),
     setDefaultView: (defaultViewId, mode) =>
       mutate(() => bridge().setDefaultView({ defaultViewId, mode })),
@@ -498,6 +502,7 @@ function fromAppState(
   | 'connection'
   | 'cameras'
   | 'revisions'
+  | 'personalViewIds'
 > {
   return {
     version: state.version,
@@ -508,6 +513,7 @@ function fromAppState(
     connection: state.connection,
     cameras: state.cameras,
     revisions: state.revisions,
+    personalViewIds: state.personalViewIds,
   }
 }
 

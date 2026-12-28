@@ -9,11 +9,13 @@ import type { JSX } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { z } from 'zod'
 import { createBridge } from '@shared/bridge'
+import { LAUNCH_FOCUS_QUERY_PARAM } from '@shared/ipc'
 import { API_PATHS, SessionInfoSchema } from '@shared/server'
 import { setUnsaved } from '../renderer/src/state/unsavedGuard'
 import type { SocketLike } from './eventSocket'
 import { createFullScreen } from './fullScreen'
 import { createPost } from './http'
+import { applyLaunch } from './launch'
 import { Notice, Starting } from './Notice'
 import { PairingPage } from './PairingPage'
 import { claimReload, clearReload } from './reloadGuard'
@@ -26,6 +28,8 @@ const post = createPost(window.fetch.bind(window))
 let root: Root | null = null
 /** The "disconnected" notice is up, for good. */
 let disconnected = false
+/** Asked after an `await`, where the compiler would still trust an earlier look. */
+const isDisconnected = (): boolean => disconnected
 
 function show(page: JSX.Element): void {
   if (root === null) {
@@ -78,6 +82,13 @@ function openEvents(): SocketLike {
   return new WebSocket(url) as SocketLike
 }
 
+/** The mark Electron's main process puts on the URL; the app takes it off again (focusPrefs.ts). */
+function requestFocusMode(): void {
+  const url = new URL(window.location.href)
+  url.searchParams.set(LAUNCH_FOCUS_QUERY_PARAM, '1')
+  window.history.replaceState(window.history.state, '', url)
+}
+
 async function openApp(session: PairedSession): Promise<void> {
   show(<Starting />)
   const transport = createWebTransport({
@@ -95,8 +106,9 @@ async function openApp(session: PairedSession): Promise<void> {
     },
     onSessionChanged,
   })
+  const bridge = createBridge(transport, __APP_VERSION__)
   Object.defineProperties(window, {
-    viewProtect: { value: createBridge(transport, __APP_VERSION__) },
+    viewProtect: { value: bridge },
     viewProtectServer: {
       value: createServerApi(session, transport.post, transport.sessionChanged),
     },
@@ -107,6 +119,13 @@ async function openApp(session: PairedSession): Promise<void> {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') transport.wake(false)
   })
+  await applyLaunch({
+    api: bridge,
+    storage: sessionStore(),
+    wait: (ms) => new Promise((resolve) => window.setTimeout(resolve, ms)),
+    requestFocusMode,
+  })
+  if (isDisconnected()) return
   // The app makes its own root on the same element.
   root?.unmount()
   root = null

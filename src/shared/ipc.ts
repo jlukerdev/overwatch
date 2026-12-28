@@ -36,13 +36,13 @@ import {
   DoorSchema,
   DoorStatesSchema,
   SettingsSchema,
-  ViewSchema,
   type AccessPollingField,
   type Camera,
   type CameraEvent,
   type CameraStateChange,
   type DoorStates,
 } from './models'
+import { ViewChangeSchema } from './viewChanges'
 import { isValidRtspUrl, RtspUrlsStoredSchema } from './rtsp'
 import { PACKAGE_CHANNEL, QualitySchema, StreamQualitySchema } from './quality'
 import {
@@ -277,11 +277,17 @@ export const AppStateSchema = z.object({
   /** The inventory as main last read it (CAM-1). Empty before the first successful connect. */
   cameras: z.array(CameraSchema),
   /**
-   * OverWatch Server only: a fingerprint of the active mode's stored View list and of the door links.
-   * Sent back as `base` with a save, so that a page that missed another device's change cannot undo
-   * it (the whole list is saved at once). Absent in the desktop app, which has one window.
+   * OverWatch Server only: a fingerprint of the door links. Sent back as `base` with a save, so that
+   * a page that missed another device's change cannot undo it (the whole map is saved at once).
+   * Absent in the desktop app, which has one window.
    */
-  revisions: z.object({ views: z.string(), doorLinks: z.string() }).optional(),
+  revisions: z.object({ doorLinks: z.string() }).optional(),
+  /**
+   * OverWatch Server only (DEV-3): which of `settings.views` belong to this device alone. They come
+   * after the global ones. There, `settings.lastViewId`, `settings.defaultViewId` and
+   * `settings.ui.launchFullScreen` are this device's own too. Absent in the desktop app.
+   */
+  personalViewIds: z.array(z.string()).optional(),
 })
 export type AppState = z.infer<typeof AppStateSchema>
 
@@ -502,66 +508,31 @@ export const EnsureStreamInputSchema = z.object({
 export type EnsureStreamInput = z.infer<typeof EnsureStreamInputSchema>
 
 /**
- * VIEW-3/6: the whole View list plus the active View, as the renderer's View store computed them.
- *
- * The whole list rather than one View per call, because the operations the user performs on Views
- * — reorder, delete, duplicate — are list operations, and sending the list makes every save the
- * same atomic "this is the new truth" write that `config.json` gets anyway. A wall is at most a few
- * dozen small objects, so the cost is nothing next to the file write.
+ * VIEW-3/6: one change to the View list (./viewChanges.ts), and which View to show after it.
  *
  * Every View goes through `ViewSchema`, so the tiling rule (SPEC §6) is enforced here at the
- * boundary and not only on the next load — where a violation would cost every View (VIEW-6). On top
- * of the schema, two rules that only make sense for the list as a whole:
- *  - **ids are unique**: the switcher, `lastViewId` and the React keys all address a View by id;
- *  - **`lastViewId` names one of `views`** (or is `null`). The persisted file tolerates a dangling id
- *    (SettingsSchema), but the renderer computes both halves of this payload together, so a mismatch
- *    here is a bug on its side, not a state to persist.
+ * boundary and not only on the next load, where a violation would cost every View (VIEW-6).
  *
- * `mode` (MODE-4) is the app mode whose list the renderer edited — `settings.mode` of the
- * `AppState` it built the list from. Main writes the list into that mode's slot only while it is
- * still the stored mode, and refuses the save otherwise: a list built before a switch must not land
- * in the other mode's Views.
+ * `mode` (MODE-4) is the app mode whose list the change was made from: `settings.mode` of the
+ * `AppState` it came with. Refused when that is no longer the stored mode: a change made before a
+ * switch must not land in the other mode's Views.
  */
-export const SetViewsInputSchema = z
-  .object({
-    views: z.array(ViewSchema),
-    lastViewId: z.string().min(1).nullable(),
-    mode: AppModeSchema,
-    /** `AppState.revisions.views` the list was built from, when the state had one. */
-    base: z.string().optional(),
-  })
-  .check((ctx) => {
-    const { views, lastViewId } = ctx.value
-    const seen = new Map<string, number>()
-    views.forEach((view, index) => {
-      const first = seen.get(view.id)
-      if (first === undefined) {
-        seen.set(view.id, index)
-        return
-      }
-      ctx.issues.push({
-        code: 'custom',
-        input: view.id,
-        path: ['views', index, 'id'],
-        message: `duplicate View id (views[${String(first)}] has the same id)`,
-      })
-    })
-    if (lastViewId !== null && !seen.has(lastViewId)) {
-      ctx.issues.push({
-        code: 'custom',
-        input: lastViewId,
-        path: ['lastViewId'],
-        message: 'must be the id of one of the Views sent, or null',
-      })
-    }
-  })
-export type SetViewsInput = z.infer<typeof SetViewsInputSchema>
+export const ChangeViewsInputSchema = z.object({
+  mode: AppModeSchema,
+  change: ViewChangeSchema,
+  /**
+   * The View to show once the change is made. Absent leaves it as it is. Refused, with the change,
+   * when it names no View by then.
+   */
+  lastViewId: z.string().min(1).nullable().optional(),
+})
+export type ChangeViewsInput = z.infer<typeof ChangeViewsInputSchema>
 
 /**
  * VIEW-4/6: switch the active View. Its own channel so that switching — the thing the user does
  * most, from the keyboard — sends one id instead of every View. `null` means "no View", which is
  * only meaningful while there are none. `mode` is the mode whose list the id was picked from, refused
- * like `SetViewsInputSchema`'s when it is no longer the stored mode (MODE-4).
+ * like `ChangeViewsInputSchema`'s when it is no longer the stored mode (MODE-4).
  */
 export const SetLastViewInputSchema = z.object({
   viewId: z.string().min(1).nullable(),
@@ -573,7 +544,7 @@ export type SetLastViewInput = z.infer<typeof SetLastViewInputSchema>
  * VIEW-9: make a View the default (the one the app opens on at every launch), or clear the
  * default with `null`. Its own channel, like `setLastView`: it acts at once from the View editor's
  * list footer, not with the draft's Save. `mode` is the mode whose list the id was picked from,
- * refused like `SetViewsInputSchema`'s when it is no longer the stored mode (MODE-4); main also
+ * refused like `ChangeViewsInputSchema`'s when it is no longer the stored mode (MODE-4); main also
  * refuses an id that names no stored View.
  */
 export const SetDefaultViewInputSchema = z.object({
@@ -653,9 +624,8 @@ export type SetStreamsInput = z.infer<typeof SetStreamsInputSchema>
 
 /**
  * DOOR-2 (P5.3): the whole camera → door map, `{ "<cameraId>": "<accessDoorId>" }`, as Settings'
- * door-link card computed it. The whole map rather than one link per call for the same reason
- * `setViews` sends the whole list: every save is one atomic "this is the new truth" write, and a
- * map of a few dozen ids costs nothing next to the file write. Unlinking a camera is its key
+ * door-link card computed it. The whole map rather than one link per call: every save is one
+ * atomic "this is the new truth" write, and a map of a few dozen ids costs nothing next to the file write. Unlinking a camera is its key
  * missing from the map.
  *
  * `DoorLinksSchema` with its default **unwrapped**: the persisted schema fills in `{}` for an older
@@ -1005,16 +975,15 @@ export const IPC = {
    */
   ensureStream: call('vp:streams/ensure', EnsureStreamInputSchema, StreamHandleSchema),
   /**
-   * VIEW-3/6: replace the View list and the active View, and persist both to `config.json`. Every
-   * View editor and list action ends here (P3.1); the renderer folds the answer back rather than
-   * keeping its own copy (rule 3).
+   * VIEW-3/6: add, update, delete or move one View, persisted at once. Every View editor and list
+   * action ends here; the renderer folds the answer back rather than keeping its own copy (rule 3).
    */
-  setViews: call('vp:views/set', SetViewsInputSchema, AppStateSchema),
+  changeViews: call('vp:views/change', ChangeViewsInputSchema, AppStateSchema),
   /** VIEW-4/6: make a View the active one and remember it across restarts. Must name a stored View. */
   setLastView: call('vp:views/active', SetLastViewInputSchema, AppStateSchema),
   /**
    * VIEW-9: set or clear the active mode's default View, persisted at once. Must name a stored
-   * View (or be `null`). Deleting the default View through `setViews` clears it in the same write.
+   * View (or be `null`). Deleting the default View through `changeViews` clears it in the same write.
    */
   setDefaultView: call('vp:views/default', SetDefaultViewInputSchema, AppStateSchema),
   /**
@@ -1242,8 +1211,8 @@ export interface ViewProtectApi {
   snapshot(input: SnapshotInput): Promise<IpcResult<SnapshotResult>>
   /** QUAL-8: on demand, per camera/quality pair, and again after a `streamRuntime` event. */
   ensureStream(input: EnsureStreamInput): Promise<IpcResult<StreamHandle>>
-  /** VIEW-3/6: the whole View list and the active View, persisted. */
-  setViews(input: SetViewsInput): Promise<IpcResult<AppState>>
+  /** VIEW-3/6: one change to the View list, persisted. */
+  changeViews(input: ChangeViewsInput): Promise<IpcResult<AppState>>
   /** VIEW-4/6: switch the active View. */
   setLastView(input: SetLastViewInput): Promise<IpcResult<AppState>>
   /** VIEW-9: set or clear the active mode's default View. */

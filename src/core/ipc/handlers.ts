@@ -42,8 +42,10 @@ import {
   type ConsoleConfig,
   type RtspStream,
   type Settings,
+  type View,
 } from '@shared/models'
 import { rtspUrlsStored, validateRtspStreamName, type RtspStreamUrls } from '@shared/rtsp'
+import { applyViewChange, VIEW_GONE_REASON, type ViewChange } from '@shared/viewChanges'
 import type { z } from 'zod'
 import { AppModeError, MODE_SWITCHED_MESSAGE, RTSP_MODE_MESSAGES, isRtspMode } from '../appMode'
 import {
@@ -55,6 +57,7 @@ import {
 } from '../config/modeViews'
 import type { Config } from '../config/schema'
 import type { ConfigStore } from '../config/store'
+import { ViewChangeError } from '../config/viewChangeError'
 import { accessEndpoint, protectEndpoint, type ConsoleEndpoint } from '../console/endpoints'
 import type { ConnectionManager } from '../connection'
 import type { Power } from '../power'
@@ -157,7 +160,7 @@ export interface IpcRouterDeps {
    */
   readonly settingsView?: (settings: Settings) => Settings
   /**
-   * A reason View writes (`setViews`, `setLastView`, `setDefaultView`) are refused right now, or
+   * A reason View writes (`changeViews`, `setLastView`, `setDefaultView`) are refused right now, or
    * `null` to allow them. The perf harness sets it while its in-memory perf View is shown: the renderer then sees
    * only `[perf]`, so any View mutation it sends would persist that list over the user's Views.
    * Refused before anything is written. Absent in normal runs.
@@ -523,18 +526,18 @@ export function createIpcRouter(deps: IpcRouterDeps): ReadonlyMap<string, IpcHan
   }
   const viewWriteRefusal = (): IpcResult<never> | null => writeRefusal(deps.viewWritesBlocked)
 
-  on(IPC.setViews, async (input, ready) => {
+  on(IPC.changeViews, async (input, ready) => {
     const refused = viewWriteRefusal()
     if (refused) return refused
-    // `input` has already passed `ViewSchema` for every View (tiling included), unique ids and a
-    // `lastViewId` that names one of them (SetViewsInputSchema). MODE-4: into the list of the mode
-    // the renderer edited (`input.mode`), and only while that is still the stored mode
-    // (`saveFields`): a save built from one mode's list that lands after a switch is refused.
-    await saveFields(
-      ready,
-      {},
-      { mode: input.mode, patch: { views: input.views, lastViewId: input.lastViewId } },
-    )
+    const { change, lastViewId, mode } = input
+    if (change.kind === 'add' && change.scope === 'personal') {
+      return ipcFail('bad-request', 'Only OverWatch Server has personal Views.')
+    }
+    await saveViewChange(ready.services, mode, change, (views) => {
+      if (lastViewId === undefined) return {}
+      requireView(views, lastViewId)
+      return { lastViewId }
+    })
     return state(ready)
   })
 
@@ -727,7 +730,8 @@ export function createIpcRouter(deps: IpcRouterDeps): ReadonlyMap<string, IpcHan
         // RTSP-2: a stream needs at least one URL. Refused before anything is written.
         return ipcFail(
           'bad-request',
-          editing === undefined
+          // An imported stream has none yet, so there is no last one to clear.
+          previous === undefined
             ? RTSP_STREAM_MESSAGES.createNeedsUrl
             : RTSP_STREAM_MESSAGES.lastUrl,
         )
@@ -927,6 +931,8 @@ export function createIpcRouter(deps: IpcRouterDeps): ReadonlyMap<string, IpcHan
   return router
 }
 
+type SavedField = 'streams' | 'doorLinks' | 'accessPolling' | 'mode'
+
 /**
  * VIEW-6, VIEW-9, QUAL-1, DOOR-2, DOOR-6, MODE-1/4: persists settings fields (the stream quality
  * defaults, the door links, the Access read intervals, the app mode, and one mode's View list,
@@ -944,7 +950,7 @@ export function createIpcRouter(deps: IpcRouterDeps): ReadonlyMap<string, IpcHan
  * `rtsp.lastViewId` for RTSP (`withViewsOf`), and only the fields given — the rest of the `rtsp`
  * block (its streams, the other field) is taken from `latest` inside the write, never from the
  * `current` this call started with. `views.mode` is the mode whose list the renderer edited (the
- * request's own `mode`, from the `AppState` it built the list from). Inside the write it is
+ * request's own `mode`, from the `AppState` it was made from). Inside the write it is
  * compared with the mode **stored at that moment**: if a mode switch was written in between, the
  * write is refused (`AppModeError`, `bad-request`) and nothing is saved. Writing to the new mode's
  * slot would put one mode's Views (Protect camera ids) into the other's list, and writing to the old
@@ -952,19 +958,25 @@ export function createIpcRouter(deps: IpcRouterDeps): ReadonlyMap<string, IpcHan
  * then, can simply do it again. The slot written is therefore always the one that was read, and the
  * in-memory merge writes that same slot, so a switch landing after the write cannot misroute it
  * either. A `views` save and a `mode` change never travel in one call.
+ *
+ * `views.patch` as a function gets that mode's fields as stored, inside the write. It may throw to
+ * abandon the write.
  */
-type SavedField = 'streams' | 'doorLinks' | 'accessPolling' | 'mode'
-
 async function saveFields(
-  ready: Ready,
+  { services }: { readonly services: Pick<IpcHandlerServices, 'config' | 'current'> },
   patch: Partial<Pick<Config, SavedField>>,
-  views?: { readonly mode: AppMode; readonly patch: Partial<ModeViews> },
+  views?: {
+    readonly mode: AppMode
+    readonly patch: Partial<ModeViews> | ((stored: ModeViews) => Partial<ModeViews>)
+  },
 ): Promise<void> {
-  const { services } = ready
+  let viewsPatch: Partial<ModeViews> = {}
   const saved = await services.config.update((latest) => {
     if (views === undefined) return { ...latest, ...patch }
     if (latest.mode !== views.mode) throw new AppModeError(MODE_SWITCHED_MESSAGE)
-    return { ...withViewsOf(latest, views.mode, views.patch), ...patch }
+    viewsPatch =
+      typeof views.patch === 'function' ? views.patch(viewsOf(latest, views.mode)) : views.patch
+    return { ...withViewsOf(latest, views.mode, viewsPatch), ...patch }
   })
   const merged: Config = {
     ...services.current,
@@ -982,12 +994,50 @@ async function saveFields(
   // taken whenever either was written.
   const written = viewsOf(saved, views.mode)
   services.current = withViewsOf(merged, views.mode, {
-    ...('views' in views.patch ? { views: written.views } : {}),
-    ...('lastViewId' in views.patch ? { lastViewId: written.lastViewId } : {}),
-    ...('views' in views.patch || 'defaultViewId' in views.patch
+    ...('views' in viewsPatch ? { views: written.views } : {}),
+    ...('lastViewId' in viewsPatch ? { lastViewId: written.lastViewId } : {}),
+    ...('views' in viewsPatch || 'defaultViewId' in viewsPatch
       ? { defaultViewId: written.defaultViewId }
       : {}),
   })
+}
+
+export function requireView(views: readonly View[], id: string | null): void {
+  if (id === null || views.some((view) => view.id === id)) return
+  throw new ViewChangeError('not-found', VIEW_GONE_REASON)
+}
+
+/**
+ * VIEW-3: one change to `mode`'s list, applied inside the write to the list as stored then, so two
+ * changes made at once both stay. `settle` gets the new list and says what else to write with it; it
+ * may throw a {@link ViewChangeError} to refuse the whole change. A stored last View that the change
+ * deletes is cleared, like the default (`withViewsOf`). OverWatch Server calls this itself, because
+ * there the last View is each device's own (src/server/calls.ts).
+ */
+export async function saveViewChange(
+  services: Pick<IpcHandlerServices, 'config' | 'current'>,
+  mode: AppMode,
+  change: ViewChange,
+  settle: (views: readonly View[], before: readonly View[]) => Partial<ModeViews>,
+): Promise<void> {
+  await saveFields(
+    { services },
+    {},
+    {
+      mode,
+      patch: (stored) => {
+        const changed = applyViewChange(stored.views, change)
+        if (!changed.ok) throw new ViewChangeError(changed.kind, changed.reason)
+        const { views } = changed
+        const lastStays = views.some((view) => view.id === stored.lastViewId)
+        return {
+          views,
+          ...(lastStays ? {} : { lastViewId: null }),
+          ...settle(views, stored.views),
+        }
+      },
+    },
+  )
 }
 
 /**

@@ -109,6 +109,7 @@ import {
   filledQuality,
   filledSlotKey,
   isFillExitKey,
+  offeredPicker,
   pickAfterFillSave,
   type FillClickEvent,
   type FillQualityPick,
@@ -325,7 +326,7 @@ export function GridView({ view, cameras, streams }: GridViewProps): JSX.Element
   const activeAudio = useAudioStore((state) => state.active)
   const volume = useAudioStore((state) => state.volume)
   const viewId = view.id
-  // DEV-2/3: a View this device may not change offers no quality choice, only the badge.
+  // DEV-2/3: a View this device may not change offers no choice that would be saved (`offeredPicker`).
   const mayEdit = useMayEditView(viewId)
   // After the slots are drawn, a source no longer heard — or not the filled slot — is dropped.
   useLayoutEffect(() => {
@@ -596,6 +597,12 @@ function SlotContent({
       // served for it, RTSP-3) and fit. A change of `quality` is the player's seamless swap
       // (FILL-2, QUAL-6); the picker's colour shows it (QUAL-7).
       const fill = filledQuality(slot.fillQuality, fillPick, slot.availability)
+      const picker = offeredPicker(
+        mayEdit,
+        filled,
+        slot.qualityChoice?.inherited ?? null,
+        filled && fill.canSave,
+      )
       return (
         <Cell
           slotKey={slot.key}
@@ -610,8 +617,8 @@ function SlotContent({
           onClickEvent={onCellClick}
           onBack={onBack}
           cellQuality={slot.qualityChoice?.override ?? null}
-          inheritedQuality={mayEdit ? (slot.qualityChoice?.inherited ?? null) : null}
-          canSaveFillQuality={filled && fill.canSave}
+          inheritedQuality={picker.inherited}
+          canSaveFillQuality={picker.canSave}
           availability={slot.availability}
           onQualityChange={onQualityChange}
           onFillQualityPick={onFillQualityPick}

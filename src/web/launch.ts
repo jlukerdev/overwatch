@@ -3,11 +3,13 @@
 //  - **Focus mode**, if this device is set to start in it (WIN-3): on every page load, because iPadOS
 //    reloads a page it dropped by itself, and a wall iPad must come back without the header.
 //  - **The default View** (VIEW-9): once per browser session (sessionStorage), so a reload keeps the
-//    View the user has moved on to.
+//    View the user has moved on to. A load that could not find out leaves it for the next one.
 import type { ViewProtectApi } from '@shared/ipc'
 
-/** Set once the default View has had its turn in this browser session. */
+/** `DONE` once the default View was shown, or found not needed, in this browser session. */
 const LAUNCHED_KEY = 'vp:web/launched'
+const DONE = '1'
+const PENDING = '0'
 /** The app starts without this after so long; a View switch must not land on a wall in use. */
 export const LAUNCH_WAIT_MS = 4000
 
@@ -22,16 +24,24 @@ export interface LaunchDeps {
 
 /** Never rejects, and never takes much longer than LAUNCH_WAIT_MS. */
 export async function applyLaunch(deps: LaunchDeps): Promise<void> {
-  const firstLoad = claimSession(deps.storage)
+  const pending = defaultPending(deps.storage)
   let late = false
   const apply = async (): Promise<void> => {
     const state = await deps.api.getState()
     if (late || !state.ok) return
     const { ui, views, defaultViewId, lastViewId, mode } = state.value.settings
     if (ui.launchFullScreen) deps.requestFocusMode()
-    if (!firstLoad || defaultViewId === null || defaultViewId === lastViewId) return
-    if (!views.some((view) => view.id === defaultViewId)) return
-    await deps.api.setLastView({ viewId: defaultViewId, mode })
+    if (!pending) return
+    if (
+      defaultViewId !== null &&
+      defaultViewId !== lastViewId &&
+      views.some((view) => view.id === defaultViewId)
+    ) {
+      // May answer after the app has started: the wall then keeps its View (`keepShownView`).
+      const applied = await deps.api.setLastView({ viewId: defaultViewId, mode })
+      if (!applied.ok) return
+    }
+    deps.storage?.setItem(LAUNCHED_KEY, DONE)
   }
   const waited = deps.wait(LAUNCH_WAIT_MS).then(() => {
     late = true
@@ -39,11 +49,14 @@ export async function applyLaunch(deps: LaunchDeps): Promise<void> {
   await Promise.race([apply().catch(() => undefined), waited])
 }
 
-/** Whether this is the browser session's first load; asked once per load. */
-function claimSession(storage: LaunchDeps['storage']): boolean {
+/**
+ * Whether the default View is still to be shown in this browser session. Writes first, because where
+ * nothing can be kept every reload would show it again.
+ */
+function defaultPending(storage: LaunchDeps['storage']): boolean {
   try {
-    if (storage?.getItem(LAUNCHED_KEY) !== null) return false
-    storage.setItem(LAUNCHED_KEY, '1')
+    if (storage === null || storage.getItem(LAUNCHED_KEY) === DONE) return false
+    storage.setItem(LAUNCHED_KEY, PENDING)
     return true
   } catch {
     return false

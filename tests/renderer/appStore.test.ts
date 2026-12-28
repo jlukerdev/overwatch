@@ -21,7 +21,8 @@ import {
   type ViewProtectApi,
   type WindowState,
 } from '@shared/ipc'
-import { applyCameraState, useAppStore } from '../../src/renderer/src/state/appStore'
+import { ViewSchema } from '@shared/models'
+import { applyCameraState, keepShownView, useAppStore } from '../../src/renderer/src/state/appStore'
 
 function endpointStatus(
   endpoint: 'protect' | 'access',
@@ -915,5 +916,69 @@ describe('refresh', () => {
     await settle()
     expect(setDoorLinks).toHaveBeenCalledWith({ links: {} })
     expect(getState).toHaveBeenCalledTimes(1)
+  })
+})
+
+// The last View is stored per device, and a device can have two tabs open.
+describe('the View this page shows, on a server', () => {
+  const stored = (
+    lastViewId: string | null,
+    ids: string[] = ['a', 'b', 'c'],
+    extra: Partial<AppState> = { revisions: { doorLinks: 'd' }, personalViewIds: [] },
+  ): AppState => {
+    const state = appState(extra)
+    state.settings.views = ids.map((id) =>
+      ViewSchema.parse({ id, name: id, cols: 1, rows: 1, cells: [{ col: 0, row: 0 }] }),
+    )
+    state.settings.lastViewId = lastViewId
+    return state
+  }
+  const ok = (value: AppState): Promise<IpcResult<AppState>> => Promise.resolve({ ok: true, value })
+  const shown = (): string | null | undefined => useAppStore.getState().settings?.lastViewId
+
+  it('is not moved by another tab, neither by a refresh nor by an unrelated answer', async () => {
+    let now = stored('a')
+    fakeBridge({ getState: () => ok(now), setLaunchFullScreen: () => ok(now) })
+    await useAppStore.getState().load()
+    now = stored('b')
+    await useAppStore.getState().refresh()
+    expect(shown()).toBe('a')
+    await useAppStore.getState().setLaunchFullScreen(true)
+    expect(shown()).toBe('a')
+  })
+
+  it('moves with this page’s own calls, whatever another tab stored meanwhile', async () => {
+    fakeBridge({
+      getState: () => ok(stored('a')),
+      setLastView: () => ok(stored('c')),
+      changeViews: () => ok(stored('a')),
+    })
+    await useAppStore.getState().load()
+    const result = await useAppStore.getState().setLastView('b', 'protect')
+    expect(shown()).toBe('b')
+    expect(result.ok && result.value.settings.lastViewId).toBe('b')
+    const change = { kind: 'delete', id: 'x' } as const
+    await useAppStore.getState().changeViews({ mode: 'protect', change })
+    expect(shown()).toBe('b')
+    await useAppStore.getState().changeViews({ mode: 'protect', change, lastViewId: 'c' })
+    expect(shown()).toBe('c')
+  })
+
+  it('is the stored one once the shown one is gone, or the mode is another', () => {
+    const current = stored('a').settings
+    expect(keepShownView(current, stored('b', ['b', 'c'])).settings.lastViewId).toBe('b')
+    const rtsp = stored('b')
+    rtsp.settings.mode = 'rtsp'
+    expect(keepShownView(current, rtsp).settings.lastViewId).toBe('b')
+    expect(keepShownView(null, stored('b')).settings.lastViewId).toBe('b')
+  })
+
+  it('stays on the first View when that is shown for want of a stored one', () => {
+    expect(keepShownView(stored(null).settings, stored('b')).settings.lastViewId).toBe('a')
+  })
+
+  it('is always the stored one on the desktop', () => {
+    const desktop = stored('b', ['a', 'b'], {})
+    expect(keepShownView(stored('a').settings, desktop)).toBe(desktop)
   })
 })

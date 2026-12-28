@@ -237,13 +237,16 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
   let doorsScreenCalls = 0
   let doorsScreenPushes = 0
 
-  /** Folds a mutating call's `AppState` into the store and passes the result through unchanged. */
-  const fold = (result: IpcResult<AppState>): IpcResult<AppState> => {
-    if (result.ok) {
-      answers += 1
-      set(fromAppState(result.value))
-    }
-    return result
+  /**
+   * Folds a mutating call's `AppState` into the store and passes the result on, with the View this
+   * page shows (`keepShownView`). `asked` is the View the call itself moved to, if it did.
+   */
+  const fold = (result: IpcResult<AppState>, asked?: string | null): IpcResult<AppState> => {
+    if (!result.ok) return result
+    answers += 1
+    const value = keepShownView(get().settings, result.value, asked)
+    set(fromAppState(value))
+    return { ok: true, value }
   }
 
   /**
@@ -251,9 +254,12 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
    * state is read again when another answer landed during the call, and when the call was refused:
    * the likely reason is a change this page has not seen. `revisions` is what tells a server.
    */
-  const mutate = async (call: () => Promise<IpcResult<AppState>>): Promise<IpcResult<AppState>> => {
+  const mutate = async (
+    call: () => Promise<IpcResult<AppState>>,
+    asked?: string | null,
+  ): Promise<IpcResult<AppState>> => {
     const before = answers
-    const result = fold(await call())
+    const result = fold(await call(), asked)
     const settled = result.ok && answers === before + 1
     if (!settled && get().revisions !== undefined) void get().refresh()
     return result
@@ -272,8 +278,9 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
         continue
       }
       answers += 1
-      const { connection, cameras, ...rest } = fromAppState(result.value)
       const current = get()
+      const value = keepShownView(current.settings, result.value)
+      const { connection, cameras, ...rest } = fromAppState(value)
       const next = pushes === pushesBefore ? { connection, cameras, ...rest } : rest
       const old = Object.fromEntries(
         Object.keys(next).map((key) => [key, current[key as keyof AppStoreState]]),
@@ -416,8 +423,8 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
     snapshot: async (input) => bridge().snapshot(input),
     cameraStreamQualities: async (cameraId) => bridge().cameraStreamQualities({ cameraId }),
     setStreams: (input) => mutate(() => bridge().setStreams(input)),
-    changeViews: (input) => mutate(() => bridge().changeViews(input)),
-    setLastView: (viewId, mode) => mutate(() => bridge().setLastView({ viewId, mode })),
+    changeViews: (input) => mutate(() => bridge().changeViews(input), input.lastViewId),
+    setLastView: (viewId, mode) => mutate(() => bridge().setLastView({ viewId, mode }), viewId),
     setDefaultView: (defaultViewId, mode) =>
       mutate(() => bridge().setDefaultView({ defaultViewId, mode })),
     setLaunchFullScreen: (launchFullScreen) =>
@@ -487,6 +494,26 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
  */
 function based<T extends object>(input: T, base: string | undefined): T & { base?: string } {
   return base === undefined ? input : { ...input, base }
+}
+
+/**
+ * On an OverWatch Server, `next` with the View this page shows instead of the stored last one: that is
+ * the device's, so another tab of it may have moved it, and this wall must not jump. The page's own
+ * move (`asked`) wins. The stored one counts at the first load, after a mode switch, and once the
+ * shown View is gone. The desktop app has one window, so there `next` is always right as it is.
+ */
+export function keepShownView(
+  current: AppState['settings'] | null,
+  next: AppState,
+  asked?: string | null,
+): AppState {
+  if (next.personalViewIds === undefined || current?.mode !== next.settings.mode) return next
+  // What is shown for a missing or dangling id is the first View (VIEW-6).
+  const shown = (current.views.find((view) => view.id === current.lastViewId) ?? current.views[0])
+    ?.id
+  const lastViewId = asked === undefined ? shown : asked
+  if (!next.settings.views.some((view) => view.id === lastViewId)) return next
+  return { ...next, settings: { ...next.settings, lastViewId: lastViewId ?? null } }
 }
 
 /** The slice of the store that comes straight from main. Keeps `load` and `fold` in step. */

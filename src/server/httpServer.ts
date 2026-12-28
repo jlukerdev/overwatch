@@ -265,6 +265,8 @@ export function createHttpServer(options: HttpServerOptions): HttpServer {
         return withInput(DEVICE_CALLS.revoke.request, raw, async ({ id }) => {
           const saved = await devices.revoke(id, () => {
             connections.endDevice(id)
+            // A code made before would let the device straight back in.
+            pairing.cancelFor(id)
           })
           const done = changed('unpaired', id)
           return saved ? done : notSaved('unpaired', 'paired again')

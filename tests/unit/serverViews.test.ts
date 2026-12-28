@@ -280,6 +280,14 @@ describe('pairing again', () => {
     expect((await call({ ...viewer, cookie }, 'getState')).status).toBe(200)
   })
 
+  it('does not work with a code made before the device was unpaired', async () => {
+    const { id } = viewer.device
+    const code = await codeFor(id)
+    await device(DEVICE_CALLS.revoke.path, { id })
+    expect(errorOf(await pairWith(code)).message).toMatch(/no longer valid/)
+    expect((await pairWith(await codeFor(id))).status).toBe(200)
+  })
+
   it('does not work once the device is deleted, which other codes survive', async () => {
     const { id } = viewer.device
     const page = h.open(API_PATHS.events, viewer.cookie)

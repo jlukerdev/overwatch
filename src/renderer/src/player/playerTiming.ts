@@ -80,8 +80,8 @@ export interface StallSample {
   readonly currentTime: number
   readonly atMs: number
   /**
-   * Whether this element is supposed to be advancing right now: socket open, not paused, media
-   * already started. A paused or not-yet-connected element is not stalled, it is idle — calling it
+   * Whether this element is supposed to be advancing right now: socket open, media already
+   * started, not paused by a hidden page. Such a paused or a not-yet-connected element is not stalled, it is idle — calling it
    * stalled would make every cell reattach on mount, which is a reconnect storm, not a recovery.
    */
   readonly streaming: boolean
@@ -209,4 +209,39 @@ export function paintWindowStep(
     hidden: sample.hidden,
   }
   return { state, overdue: !sample.hidden && state.visibleMs >= timeoutMs }
+}
+
+/**
+ * Back on screen, how long a player waits for the next piece of video before it takes its socket for
+ * dead. iPadOS cuts a hidden page's connections without a close event. Shorter than the stall grace,
+ * and longer than the gap between two frames of a 1 fps camera.
+ */
+export const RETURN_DATA_MS = 1500
+
+/** Unexpected pauses answered with `play()` in one {@link REPLAY_WINDOW_MS}. */
+export const MAX_REPLAYS = 3
+export const REPLAY_WINDOW_MS = 10_000
+
+/**
+ * Whether to play again after a pause nobody asked for, given when the last ones were. Past the limit
+ * something keeps pausing it, and the stall detector reconnects instead.
+ */
+export function replayStep(
+  replays: readonly number[],
+  nowMs: number,
+): { readonly replays: readonly number[]; readonly play: boolean } {
+  const recent = replays.filter((at) => nowMs - at < REPLAY_WINDOW_MS)
+  if (recent.length >= MAX_REPLAYS) return { replays: recent, play: false }
+  return { replays: [...recent, nowMs], play: true }
+}
+
+/**
+ * What a rejected `play()` means. Only `NotAllowedError` is the browser refusing: with sound, because
+ * nobody pressed anything (`mute` and go on without it); muted, because it lets no video start by
+ * itself, as in Low Power Mode (`blocked` until a tap). An `AbortError` and the like is a source that
+ * was replaced meanwhile.
+ */
+export function playRefusal(errorName: string, muted: boolean): 'mute' | 'blocked' | null {
+  if (errorName !== 'NotAllowedError') return null
+  return muted ? 'blocked' : 'mute'
 }

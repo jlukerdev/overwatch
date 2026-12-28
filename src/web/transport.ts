@@ -1,6 +1,6 @@
 // The browser's transport under `createBridge` (src/shared/bridge.ts): calls are POSTs to
 // `/api/call`, pushes come from the one `/api/events` socket. What Electron's window did is answered
-// here: full screen (./fullScreen.ts) and "a View is on screen".
+// here: full screen (./fullScreen.ts) and "a View is on screen" (./keepAwake.ts).
 //
 // **After a gap.** The server greets every connection with its status, inventory and go2rtc state.
 // Settings changes sent while there was no connection are lost, so every open also emits
@@ -14,6 +14,7 @@ import {
   ipcOk,
   ipcResultSchema,
   SetFullScreenInputSchema,
+  SetViewVisibleInputSchema,
   type PowerState,
 } from '@shared/ipc'
 import {
@@ -26,6 +27,7 @@ import {
 import { wireParse } from '@shared/wire'
 import { createEventSocket, type SocketLike } from './eventSocket'
 import type { FullScreen } from './fullScreen'
+import type { KeepAwake } from './keepAwake'
 import { ServerUnreachableError, SessionEndedError, type Post } from './http'
 
 export type PairedSession = Extract<SessionInfo, { paired: true }>
@@ -38,6 +40,7 @@ export interface WebTransportDeps {
   readonly clearTimer: (timer: unknown) => void
   readonly now: () => number
   readonly fullScreen: FullScreen
+  readonly keepAwake: KeepAwake
   /** The page has a working connection (./eventSocket.ts). Once. */
   readonly onSteady: () => void
   /** This page no longer matches the server: not paired any more, or paired as something else. */
@@ -141,8 +144,8 @@ export function createWebTransport(deps: WebTransportDeps): WebTransport {
     sessionChanged,
     invoke: async (channel, payload) => {
       if (channel === IPC.setViewVisible.channel) {
-        // Keeping the screen awake is F2.0.0-4's.
-        return ipcOk<PowerState>({ preventingDisplaySleep: false })
+        const { visible } = SetViewVisibleInputSchema.parse(payload)
+        return ipcOk<PowerState>({ preventingDisplaySleep: await deps.keepAwake.set(visible) })
       }
       if (channel === IPC.setFullScreen.channel) {
         return deps.fullScreen.set(SetFullScreenInputSchema.parse(payload).fullScreen)

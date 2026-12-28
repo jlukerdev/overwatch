@@ -25,6 +25,7 @@ import {
   canSaveFillQuality,
   effectiveFillQuality,
   FILL_FIT,
+  FILL_PRESS,
   fillClickStep,
   filledQuality,
   offeredPicker,
@@ -250,6 +251,21 @@ describe('fillClickStep: leaving by double-click (FILL-1)', () => {
 
   it('a dblclick of another button never leaves', () => {
     expect(fillClickStep(true, true, dblclick({ button: 2 })).action).toBeNull()
+  })
+})
+
+describe('fillClickStep: double-tap (FILL-1, touch)', () => {
+  it('fills a grid cell and leaves a filled one', () => {
+    expect(fillClickStep(false, false, FILL_PRESS)).toEqual({ armed: false, action: 'fill' })
+    expect(fillClickStep(false, true, FILL_PRESS)).toEqual({ armed: false, action: 'unfill' })
+  })
+
+  it('never leaves the exit armed, whatever came before', () => {
+    expect(fillClickStep(true, true, FILL_PRESS).armed).toBe(false)
+  })
+
+  it('does nothing with a modifier held', () => {
+    expect(fillClickStep(false, false, { ...FILL_PRESS, metaKey: true }).action).toBeNull()
   })
 })
 

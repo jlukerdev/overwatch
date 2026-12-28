@@ -38,6 +38,11 @@
 //    It is never hidden while not hovered — there is no cursor over the cell to hide — nor while the
 //    strip is held open by focus.
 //
+//  - **Touch has no hover** (`show` / `hide`; ./useCellTaps). A tap shows the strip for the same delay
+//    and marks it `touch`, which draws the Fill button; a tap while it is up hides it, focus or not.
+//    The next mouse movement makes it an ordinary hover again. `show` leaves `hovered` alone: there is
+//    no cursor to hide.
+//
 // **Deterministic.** There is no clock in here: every event that needs a time carries `now` (ms, any
 // monotonic origin — the component uses `performance.now()`). The state says when the next hide is
 // due (`hideAt`), so the component sets *one* timeout and checks back, rather than polling. A check
@@ -66,12 +71,18 @@ export interface OverlayVisibilityState {
    * not keeping the strip shown (never moved, left, or the deadline has passed).
    */
   readonly hideAt: number | null
+  /** The strip was last brought up by a tap, not a mouse. */
+  readonly touch: boolean
 }
 
 export type OverlayVisibilityEvent =
   | { readonly type: 'pointerEnter'; readonly now: number }
   | { readonly type: 'pointerMove'; readonly now: number }
   | { readonly type: 'pointerLeave' }
+  /** Touch: show the strip, or keep it for another full delay. */
+  | { readonly type: 'show'; readonly now: number }
+  /** Touch: put it away at once. */
+  | { readonly type: 'hide' }
   | { readonly type: 'focusIn' }
   | { readonly type: 'focusOut' }
   /** The timeout for `hideAt` fired (or any other reason to check the clock). */
@@ -87,6 +98,7 @@ export const INITIAL_OVERLAY_VISIBILITY: OverlayVisibilityState = {
   hovered: false,
   focusWithin: false,
   hideAt: null,
+  touch: false,
 }
 
 /**
@@ -165,11 +177,17 @@ export function reduceOverlayVisibility(
   switch (event.type) {
     case 'pointerEnter':
     case 'pointerMove':
-      return { ...state, hovered: true, hideAt: event.now + autoHideMs }
+      return { ...state, hovered: true, hideAt: event.now + autoHideMs, touch: false }
     case 'pointerLeave':
       return !state.hovered && state.hideAt === null
         ? state
         : { ...state, hovered: false, hideAt: null }
+    case 'show':
+      return { ...state, hideAt: event.now + autoHideMs, touch: true }
+    case 'hide':
+      return state.focusWithin || state.hideAt !== null
+        ? { ...state, focusWithin: false, hideAt: null }
+        : state
     case 'focusIn':
       return state.focusWithin ? state : { ...state, focusWithin: true }
     case 'focusOut':

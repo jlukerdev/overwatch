@@ -38,6 +38,7 @@ function setup(options: { now?: SessionInfo; call?: () => unknown } = {}) {
   const fullScreenListeners: (() => void)[] = []
   const transport = createWebTransport({
     session,
+    keepAwake: { set: (on) => Promise.resolve(on) },
     post,
     openSocket: () => {
       const socket: SocketLike = {
@@ -127,6 +128,9 @@ describe('createWebTransport', () => {
     expect(await api.setFullScreen({ fullScreen: true })).toEqual(ipcOk(null))
     expect(seen).toEqual([false, true])
     expect(await api.setViewVisible({ visible: true })).toEqual(
+      ipcOk({ preventingDisplaySleep: true }),
+    )
+    expect(await api.setViewVisible({ visible: false })).toEqual(
       ipcOk({ preventingDisplaySleep: false }),
     )
     expect(t.post).not.toHaveBeenCalled()

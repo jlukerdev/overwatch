@@ -12,9 +12,11 @@ import { createBridge } from '@shared/bridge'
 import { LAUNCH_FOCUS_QUERY_PARAM } from '@shared/ipc'
 import { API_PATHS, SessionInfoSchema } from '@shared/server'
 import { setUnsaved } from '../renderer/src/state/unsavedGuard'
+import { replaceOnReturn } from './comeBack'
 import type { SocketLike } from './eventSocket'
 import { createFullScreen } from './fullScreen'
 import { createPost } from './http'
+import { createKeepAwake, type KeepAwake } from './keepAwake'
 import { applyLaunch } from './launch'
 import { Notice, Starting } from './Notice'
 import { PairingPage } from './PairingPage'
@@ -89,6 +91,25 @@ function requestFocusMode(): void {
   window.history.replaceState(window.history.state, '', url)
 }
 
+function keepAwake(): KeepAwake {
+  // Older browsers have no wake lock, whatever the DOM types say.
+  const wakeLock = (navigator as { readonly wakeLock?: WakeLock }).wakeLock
+  const isVisible = (): boolean => document.visibilityState === 'visible'
+  return createKeepAwake({
+    request: wakeLock === undefined ? null : () => wakeLock.request('screen'),
+    isVisible,
+    onVisible: (listener) => {
+      document.addEventListener('visibilitychange', () => {
+        if (isVisible()) listener()
+      })
+    },
+    onTap: (listener) => {
+      // Capturing: the wall's own gestures may stop the event.
+      document.addEventListener('pointerup', listener, { capture: true, passive: true })
+    },
+  })
+}
+
 async function openApp(session: PairedSession): Promise<void> {
   show(<Starting />)
   const transport = createWebTransport({
@@ -101,6 +122,7 @@ async function openApp(session: PairedSession): Promise<void> {
     },
     now: () => performance.now(),
     fullScreen: createFullScreen(document),
+    keepAwake: keepAwake(),
     onSteady: () => {
       clearReload(sessionStore())
     },
@@ -116,8 +138,18 @@ async function openApp(session: PairedSession): Promise<void> {
   window.addEventListener('online', () => {
     transport.wake(true)
   })
+  let hiddenAt: number | null = null
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') transport.wake(false)
+    if (document.visibilityState !== 'visible') {
+      hiddenAt = Date.now()
+      return
+    }
+    transport.wake(replaceOnReturn(hiddenAt, Date.now()))
+    hiddenAt = null
+  })
+  // Kept whole by the browser and shown again: its connections were closed meanwhile.
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) transport.wake(true)
   })
   await applyLaunch({
     api: bridge,

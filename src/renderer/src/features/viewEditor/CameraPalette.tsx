@@ -4,6 +4,9 @@
 // it on a canvas cell makes that cell show that camera alone (`dropCameraOnCell`). The keyboard way
 // to do the same is the cell inspector's "Add camera" picker.
 //
+// **By finger** (`onPlace`) each entry is a button too: tap a cell, then a camera. With a mouse a
+// click does nothing, so a slip never replaces a cell's cameras.
+//
 // An entry whose exact ref heads at least one cell of the draft is marked with a green check (P5.2, VIEW-3;
 // `inUseRefs`), with its label a little quieter. It stays draggable: one camera may head several
 // cells.
@@ -33,6 +36,8 @@ export interface CameraPaletteProps {
   readonly snapshots: ReadonlyMap<string, ReadySnapshot>
   /** RTSP mode (MODE-3): the empty hint points to the Streams screen rather than the console. */
   readonly rtsp: boolean
+  /** A camera was tapped; absent where the pointer is a mouse (header). */
+  readonly onPlace?: ((ref: string) => void) | undefined
 }
 
 /** "In use in 1 cell", "In use in 3 cells". */
@@ -45,6 +50,7 @@ export function CameraPalette({
   inUse,
   snapshots,
   rtsp,
+  onPlace,
 }: CameraPaletteProps): JSX.Element {
   return (
     <section className="viewEditor__panel viewEditor__palettePanel" aria-label="Cameras">
@@ -60,30 +66,30 @@ export function CameraPalette({
           {inUse.size === 0 ? (
             <p className="status viewEditor__paletteStart">
               <InfoIcon />
-              <span>This View has no cameras yet. Drag one onto a cell to place it.</span>
+              <span>
+                This View has no cameras yet.{' '}
+                {onPlace === undefined
+                  ? 'Drag one onto a cell to place it.'
+                  : 'Tap a cell, then tap a camera.'}
+              </span>
             </p>
           ) : (
-            <p className="viewEditor__hint">Drag a camera onto a cell.</p>
+            <p className="viewEditor__hint">
+              {onPlace === undefined
+                ? 'Drag a camera onto a cell.'
+                : 'Tap a cell, then tap a camera.'}
+            </p>
           )}
           <ul className="viewEditor__palette">
             {choices.map((choice) => {
               const count = inUse.get(choice.ref) ?? 0
               const image = snapshots.get(choice.ref)
-              return (
-                <li
-                  key={choice.ref}
-                  className={
-                    count > 0
-                      ? 'viewEditor__paletteItem viewEditor__paletteItem--inUse'
-                      : 'viewEditor__paletteItem'
-                  }
-                  draggable
-                  title={count > 0 ? `${choice.label} — ${inUseText(count)}` : choice.label}
-                  onDragStart={(event) => {
-                    event.dataTransfer.setData(CAMERA_DRAG_TYPE, choice.ref)
-                    event.dataTransfer.effectAllowed = 'copy'
-                  }}
-                >
+              const className =
+                count > 0
+                  ? 'viewEditor__paletteItem viewEditor__paletteItem--inUse'
+                  : 'viewEditor__paletteItem'
+              const content = (
+                <>
                   <span className="viewEditor__paletteThumb" aria-hidden="true">
                     {image === undefined ? (
                       <CameraIcon />
@@ -101,6 +107,32 @@ export function CameraPalette({
                       <CheckIcon />
                     </span>
                   ) : null}
+                </>
+              )
+              return (
+                <li
+                  key={choice.ref}
+                  className={onPlace === undefined ? className : undefined}
+                  draggable
+                  title={count > 0 ? `${choice.label} — ${inUseText(count)}` : choice.label}
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData(CAMERA_DRAG_TYPE, choice.ref)
+                    event.dataTransfer.effectAllowed = 'copy'
+                  }}
+                >
+                  {onPlace === undefined ? (
+                    content
+                  ) : (
+                    <button
+                      type="button"
+                      className={`${className} viewEditor__paletteButton`}
+                      onClick={() => {
+                        onPlace(choice.ref)
+                      }}
+                    >
+                      {content}
+                    </button>
+                  )}
                 </li>
               )
             })}

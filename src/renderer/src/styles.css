@@ -74,13 +74,23 @@ body,
   color: var(--fg);
 }
 
+/* Touch: no double-tap zoom, no grey flash on a tap. */
+html {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
 /* --- shell ------------------------------------------------------------------------------------ */
 
 .app {
   display: flex;
   flex-direction: column;
   height: 100%;
+  /* Clear of an iPad's status bar and home indicator (the web page is `viewport-fit=cover`). */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
   user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .app--centred {
@@ -1295,8 +1305,8 @@ body,
  */
 .toastHost {
   position: fixed;
-  right: 1rem;
-  bottom: 1rem;
+  right: calc(1rem + env(safe-area-inset-right));
+  bottom: calc(1rem + env(safe-area-inset-bottom));
   z-index: 1000;
   display: flex;
   flex-direction: column;
@@ -1372,5 +1382,94 @@ body,
 @media (prefers-reduced-motion: reduce) {
   .toast {
     animation: none;
+  }
+}
+
+/* --- touch screens (F2.0.0-4) --------------------------------------------------------------------
+ * Only where the main pointer is a finger, so a desktop with a mouse is not touched by any of it.
+ * Everything a finger presses is at least 44px. The root is 16px because iOS zooms the page into any
+ * focused field with smaller text.
+ */
+@media (pointer: coarse) {
+  :root {
+    --control-height: 44px;
+    --control-height-sm: 44px;
+    font-size: 16px;
+  }
+
+  /* No rubber band: the page and its screens stay put, as an app's do. */
+  html,
+  body,
+  .app__body,
+  .settingsBar__body {
+    overscroll-behavior: none;
+  }
+
+  .app :is(input, select, textarea),
+  .dialog :is(input, select, textarea) {
+    font-size: max(16px, var(--font-md));
+  }
+
+  /* A checkbox beside its label (`.row`): both take the finger. */
+  input[type='checkbox'] {
+    flex-shrink: 0;
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+
+  .row > input[type='checkbox'] + label {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    min-height: var(--control-height);
+  }
+
+  .app__navButton,
+  .badge:is(button),
+  .sideItem,
+  .tabs__tab,
+  .disclosure {
+    min-height: var(--control-height);
+  }
+
+  .app__navButton--icon {
+    width: var(--control-height);
+    height: var(--control-height);
+  }
+
+  /* As the browser's own limit, less the safe areas; a longer dialog scrolls. */
+  .dialog {
+    max-height: calc(100% - 2rem - 2 * max(env(safe-area-inset-top), env(safe-area-inset-bottom)));
+    overscroll-behavior: contain;
+  }
+}
+
+/*
+ * An iPad held upright (744 px wide and up). The header keeps every button: the app's name goes, a
+ * connected badge is its dot and name, a failed one its reason, and any other phase is cut before
+ * a button is pushed out.
+ */
+@media (pointer: coarse) and (width <= 60rem) {
+  .app__header {
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+  }
+
+  /* The icon stays; the name is still read out. */
+  .app__header .app__brand {
+    gap: 0;
+    font-size: 0;
+  }
+
+  .badge--connected .badge__phase,
+  .badge:has(.badge__reason) .badge__phase {
+    display: none;
+  }
+
+  .badge__phase {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }

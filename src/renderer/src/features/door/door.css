@@ -123,6 +123,13 @@
   border-top-color: var(--bg);
 }
 
+/* Touch as the main pointer: the same 44 px as the strip's controls (features/cells/cells.css). */
+@media (pointer: coarse) {
+  .unlockButton {
+    --unlock-size: 44px;
+  }
+}
+
 /* No growing fill under reduced motion: a static "holding" look; the hold is still HOLD_MS. */
 @media (prefers-reduced-motion: reduce) {
   .unlockButton {

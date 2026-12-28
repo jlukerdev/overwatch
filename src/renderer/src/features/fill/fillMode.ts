@@ -45,6 +45,10 @@
 //    only a `detail` of 0 or 1 fills: the third click of a triple-click that just left fill is not a
 //    new request to fill. (0 is a click with no pointer count, e.g. synthesised; the cell is not
 //    focusable, so in practice it is always 1.)
+//  - **On touch, a double-tap does both** (`doubletap`, counted by features/cells/cellTap.ts): it fills
+//    a grid cell and leaves a filled one. It is one event, so there is no pair to arm; a single tap
+//    never gets here (it shows the controls), and nor does the browser's own `dblclick` after touch.
+//    The strip's Fill button, for touch only, sends the same event ({@link FILL_PRESS}).
 //  - **Modifier + double-click is ZOOM-2's** (the zoom reset, P3.6), so it never leaves fill. A
 //    drag that pans the zoomed picture never gets here as a click at all: the zoom swallows its
 //    trailing `click` (and the `dblclick` of a pair it started), so panning never arms the exit.
@@ -229,9 +233,9 @@ export function canSaveFillQuality(shown: StreamQuality, stored: StreamQuality):
 // -------------------------------------------------------------------------------------------------
 // Clicks (FILL-1)
 
-/** The parts of a `click` / `dblclick` `MouseEvent` the decision reads. */
+/** The parts of a `click` / `dblclick` `MouseEvent` the decision reads; `doubletap` is touch's. */
 export interface FillClickEvent {
-  readonly type: 'click' | 'dblclick'
+  readonly type: 'click' | 'dblclick' | 'doubletap'
   /** 0 is the primary button. */
   readonly button: number
   /** The click count of the current multi-click (`UIEvent.detail`). */
@@ -256,6 +260,17 @@ export function toFillClick(
     altKey: event.altKey,
     shiftKey: event.shiftKey,
   }
+}
+
+/** The Fill button's press, as the double-tap it stands for. */
+export const FILL_PRESS: FillClickEvent = {
+  type: 'doubletap',
+  button: 0,
+  detail: 0,
+  ctrlKey: false,
+  metaKey: false,
+  altKey: false,
+  shiftKey: false,
 }
 
 /** What a click on a camera cell does: fill it, return to the grid, or nothing. */
@@ -285,6 +300,11 @@ export function fillClickStep(
   event: FillClickEvent,
 ): FillClickResult {
   if (event.button !== PRIMARY_BUTTON) return { armed, action: null }
+
+  if (event.type === 'doubletap') {
+    if (hasModifier(event)) return { armed: false, action: null }
+    return { armed: false, action: filled ? 'unfill' : 'fill' }
+  }
 
   if (!filled) {
     // Anything in the grid disarms: a double-click there must not leave the fill it starts.

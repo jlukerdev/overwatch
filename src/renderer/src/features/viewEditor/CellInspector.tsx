@@ -11,6 +11,9 @@
 // `motionSwitch` on, otherwise it stays on the first camera — so the note under the list
 // (`multiCameraHint`, ./editorModel) says which of those this cell will do.
 //
+// **By finger** (`swapChoices` given) a "Swap with" picker names the other cells: what dragging a cell's
+// name onto another does with a mouse.
+//
 // Below the cameras, the cell's quality override (P3.7; QUAL-3): "View default (X)" — X being what
 // the View and the app defaults give the cell now — then the qualities. It edits the draft's
 // `quality` (`setCellQuality`), saved with the rest; the overlay's picker on the Live screen
@@ -61,6 +64,7 @@ import {
   toggleSmartDetectType,
   type CameraChoice,
 } from './editorModel'
+import type { SwapChoice } from './viewEditorHelpers'
 
 export interface CellInspectorProps {
   /** The selected cell, or `null` when the selection is not exactly one cell. */
@@ -92,6 +96,9 @@ export interface CellInspectorProps {
    * events and everything under it (header).
    */
   readonly events: boolean
+  /** The cells to swap with, where the pointer is a finger; absent with a mouse (header). */
+  readonly swapChoices?: readonly SwapChoice[] | undefined
+  readonly onSwap: (cellIndex: number) => void
 }
 
 export function CellInspector({
@@ -110,6 +117,8 @@ export function CellInspector({
   onSmartDetectTypesChange,
   onMotionHoldChange,
   events,
+  swapChoices,
+  onSwap,
 }: CellInspectorProps): JSX.Element {
   const qualityId = useId()
   const fieldId = useId()
@@ -120,7 +129,9 @@ export function CellInspector({
       <section className="viewEditor__panel" aria-label="Cell">
         <p className="viewEditor__hint">
           {selectedCount === 0
-            ? 'Select a cell on the canvas to edit it.'
+            ? swapChoices === undefined
+              ? 'Select a cell on the canvas to edit it.'
+              : 'Tap a cell on the canvas to edit it. Drag across cells to merge them.'
             : 'Select one cell to edit its cameras and settings.'}
         </p>
       </section>
@@ -142,7 +153,9 @@ export function CellInspector({
       </h3>
       {cell.cameraIds.length === 0 ? (
         <p className="viewEditor__hint">
-          This cell has no cameras yet. Drag one onto it, or add one below.
+          {swapChoices === undefined
+            ? 'This cell has no cameras yet. Drag one onto it, or add one below.'
+            : 'This cell has no cameras yet. Tap one in the list, or add one here.'}
         </p>
       ) : (
         <ol className="viewEditor__cameraList">
@@ -210,6 +223,23 @@ export function CellInspector({
           </option>
         ))}
       </select>
+      {swapChoices === undefined || swapChoices.length === 0 ? null : (
+        <select
+          className="field__input"
+          aria-label="Swap with another cell"
+          value=""
+          onChange={(event) => {
+            if (event.target.value !== '') onSwap(Number(event.target.value))
+          }}
+        >
+          <option value="">Swap with…</option>
+          {swapChoices.map((choice) => (
+            <option key={choice.index} value={choice.index}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+      )}
       <p className="viewEditor__hint">{multiCameraHint(cell, events)}</p>
       {cell.cameraIds.length >= 2 ? (
         <MultiCameraSettings

@@ -27,14 +27,25 @@ describe('go2rtc manifest', () => {
   it('pins all five targets with distinct hashes', () => {
     expect(manifest.version).toMatch(/^v\d+\.\d+\.\d+$/)
     const ids = manifest.targets.map((t) => `${t.platform}-${t.arch}`).sort()
-    expect(ids).toEqual(['darwin-arm64', 'darwin-x64', 'linux-arm64', 'win32-arm64', 'win32-x64'])
-    expect(new Set(manifest.targets.map((t) => t.sha256)).size).toBe(5)
+    expect(ids).toEqual([
+      'darwin-arm64',
+      'darwin-x64',
+      'linux-arm64',
+      'linux-x64',
+      'win32-arm64',
+      'win32-x64',
+    ])
+    expect(new Set(manifest.targets.map((t) => t.sha256)).size).toBe(6)
   })
 
-  it('pins linux-arm64 as a bare binary', () => {
-    const linux = findTarget(manifest, 'linux-arm64')
-    expect(linux).toMatchObject({ asset: 'go2rtc_linux_arm64', binary: 'go2rtc_linux_arm64' })
-    expect(isArchiveAsset(linux.asset)).toBe(false)
+  it('pins the Linux targets as bare binaries', () => {
+    const arm = findTarget(manifest, 'linux-arm64')
+    expect(arm).toMatchObject({ asset: 'go2rtc_linux_arm64', binary: 'go2rtc_linux_arm64' })
+    expect(isArchiveAsset(arm.asset)).toBe(false)
+    // For the server image only: the desktop app has no Linux x64 installer.
+    const x64 = findTarget(manifest, 'linux-x64')
+    expect(x64).toMatchObject({ asset: 'go2rtc_linux_amd64', binary: 'go2rtc_linux_amd64' })
+    expect(isArchiveAsset(x64.asset)).toBe(false)
     expect(isArchiveAsset(findTarget(manifest, 'darwin-arm64').asset)).toBe(true)
   })
 
@@ -121,7 +132,7 @@ describe('resolveTargets', () => {
   })
 
   it('returns everything for --all, even on an unsupported host', () => {
-    expect(resolveTargets(manifest, { all: true, targets: [] }, 'freebsd', 'x64')).toHaveLength(5)
+    expect(resolveTargets(manifest, { all: true, targets: [] }, 'freebsd', 'x64')).toHaveLength(6)
   })
 
   it('honours --target (deduplicated) and rejects unknown ids', () => {
@@ -132,7 +143,7 @@ describe('resolveTargets', () => {
       'arm64',
     )
     expect(picked.map((t) => t.asset)).toEqual(['go2rtc_win64.zip', 'go2rtc_win_arm64.zip'])
-    expect(() => findTarget(manifest, 'linux-x64')).toThrow(/Unknown target "linux-x64"/)
+    expect(() => findTarget(manifest, 'freebsd-x64')).toThrow(/Unknown target "freebsd-x64"/)
   })
 })
 

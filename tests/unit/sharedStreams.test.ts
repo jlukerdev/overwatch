@@ -16,6 +16,9 @@ import {
   isStreamName,
   LOOPBACK_HOST,
   parseStreamName,
+  SERVER_STREAM_PATH_PREFIX,
+  serverStreamHandle,
+  serverStreamPath,
   STREAM_RUNTIME_DOWN,
   StreamHandleSchema,
   streamHandle,
@@ -123,6 +126,50 @@ describe('StreamHandle', () => {
     }
     // The first healthy go2rtc start is epoch 1, so 0 would make a stale handle look current.
     expect(StreamHandleSchema.safeParse({ ...handle, epoch: 0 }).success).toBe(false)
+  })
+})
+
+describe('a server handle (F2.0.0-2)', () => {
+  const loopback = streamHandle({ cameraId: CAM, quality: 'medium', port: 45678, epoch: 2 })
+  const handle = serverStreamHandle(loopback)
+
+  it('is the same handle with the server’s own path as its URL', () => {
+    expect(SERVER_STREAM_PATH_PREFIX).toBe('/stream/')
+    expect(serverStreamPath(loopback.name)).toBe(`/stream/${CAM}_medium`)
+    expect(handle).toEqual({ ...loopback, wsUrl: `/stream/${CAM}_medium` })
+    expect(StreamHandleSchema.parse(handle)).toEqual(handle)
+    expect(loopback.wsUrl).toBe(go2rtcWsUrl(45678, loopback.name))
+    expect(isHandleCurrent(handle, { state: 'up', port: 45678, epoch: 2 })).toBe(true)
+  })
+
+  it('is never what streamHandle builds', () => {
+    expect(loopback.wsUrl.startsWith(`ws://${LOOPBACK_HOST}:`)).toBe(true)
+  })
+
+  it('is accepted with exactly that path and nothing like it', () => {
+    const name = `${CAM}_medium`
+    for (const wsUrl of [
+      '',
+      name,
+      '/stream/',
+      `/stream/${CAM}_high`, // another stream
+      `/stream/other-cam_medium`,
+      `/stream/${name}/`,
+      `/stream/${name}?src=x`,
+      `/stream/${name}#x`,
+      `/stream/../${name}`,
+      `/stream/%2e%2e/${name}`,
+      `//stream/${name}`, // another host, for a browser
+      `//evil.example/stream/${name}`,
+      `stream/${name}`,
+      `/STREAM/${name}`,
+      ` /stream/${name}`,
+      `wss://overwatch.local/stream/${name}`,
+      `ws://127.0.0.1:45678/stream/${name}`,
+      `/api/ws?src=${name}`,
+    ]) {
+      expect(StreamHandleSchema.safeParse({ ...handle, wsUrl }).success, wsUrl).toBe(false)
+    }
   })
 })
 

@@ -24,6 +24,7 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type { DoorAction, DoorLinks, IpcError } from '@shared/ipc'
 import { defaultAccessPolling } from '@shared/models'
+import { canEdit } from '../../state/access'
 import { useAppStore } from '../../state/appStore'
 import { rejectedCall } from '../../state/rejectedCall'
 import { showToast } from '../../state/toastStore'
@@ -279,7 +280,7 @@ export function DoorsScreen({ onOpenSettings }: { onOpenSettings: () => void }):
   return (
     <section className="doors">
       {/* DOOR-9's polling: the shared Settings bar, at the top above the title row. */}
-      <PollingCard polling={polling ?? defaultAccessPolling()} />
+      {canEdit() ? <PollingCard polling={polling ?? defaultAccessPolling()} /> : null}
 
       <header className="doors__header row">
         <h2 className="doors__title">Doors</h2>
@@ -359,7 +360,7 @@ export function DoorsScreen({ onOpenSettings }: { onOpenSettings: () => void }):
           <p className="emptyState__hint">{state.error?.message}</p>
           {errorHint === null ? null : <p className="emptyState__hint">{errorHint}</p>}
           <div className="emptyState__actions">
-            {errorHint === null ? null : (
+            {errorHint === null || !canEdit() ? null : (
               <button type="button" className="button button--primary" onClick={onOpenSettings}>
                 <GearIcon />
                 Open settings

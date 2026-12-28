@@ -1,0 +1,3 @@
+# This computer's own settings and key. Never commit either.
+.env
+overwatch_key*

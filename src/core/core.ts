@@ -106,7 +106,10 @@ export interface Core {
    * services to build them from. A failed service start is logged, never thrown.
    */
   start(): Promise<void>
-  /** The services, or `null` until `start()` has published them (for ever if that failed). */
+  /**
+   * The services, or `null` until `start()` has published them (for ever if that failed or was cut
+   * short by `shutdown()`). A shutdown after a finished start keeps them, for the log redactor.
+   */
   services(): Services | null
   /** CON-5/CAM-1/2: the connection status and the camera inventory. `null` until built. */
   connection(): ConnectionManager | null
@@ -121,7 +124,8 @@ export interface Core {
   /** The secret values the app log redacts, as of now. Safe to call before `start()`. */
   logSecrets(): string[]
   /**
-   * Stops streaming and the connection. Returns at once and awaits nothing; failures are logged.
+   * Stops streaming and the connection, for good: a `start()` that is still running, or comes later,
+   * builds nothing. Returns at once and awaits nothing; failures are logged.
    * The host disposes its power handling first, so that no recover starts anything meanwhile.
    */
   shutdown(): void
@@ -143,6 +147,11 @@ export function createCore(ports: CorePorts): Core {
    * because this exists: go2rtc starts lazily, on the first `ensureStream` (see `buildStreaming`).
    */
   let go2rtc: Go2rtcManager | null = null
+
+  /** Set by `shutdown()`, for good. A `start()` still waiting for the disk then builds nothing. */
+  let stopped = false
+  /** A call, because TypeScript assumes a checked `let` is unchanged after an `await`. */
+  const isStopped = (): boolean => stopped
 
   /** The one way out for events: everything the core pushes to the renderer passes here. */
   function emit(channel: string, payload: unknown): void {
@@ -227,6 +236,7 @@ export function createCore(ports: CorePorts): Core {
       // config.json holds no secrets (CON-2), so this text is safe to log as is.
       console.error(`[config] ${loaded.recovery.problem}`)
     }
+    if (isStopped()) return
 
     // The live config and the decrypted secrets. Everything below closes over these rather than
     // taking a copy, so editing the address or the key in Settings (P1.6) reaches the clients
@@ -241,6 +251,7 @@ export function createCore(ports: CorePorts): Core {
       await config.update(withDefaultViewsApplied).catch((err: unknown) => {
         console.error('[config] Could not store the default View as the last View:', err)
       })
+      if (isStopped()) return
     }
     const credentials: Secrets = {}
     // `current` as a property, for the helpers that replace it (the pin store's writer).
@@ -338,7 +349,14 @@ export function createCore(ports: CorePorts): Core {
       // Write the upgraded file back once, so every later launch loads it directly. Through
       // `update` like every other write, so it cannot race one that is already queued (VIEW-6).
       console.warn(`[config] migrated from schemaVersion ${String(loaded.migratedFrom)}`)
-      await config.update((latest) => latest)
+      // A full or read-only disk only costs the next launch the same upgrade: the config in memory
+      // is already the new one, and the secrets below must still be loaded.
+      await config
+        .update((latest) => latest)
+        .catch((err: unknown) => {
+          console.error('[config] Could not save the upgraded config:', err)
+        })
+      if (isStopped()) return
     }
 
     if (!secrets.isEncryptionAvailable()) {
@@ -351,6 +369,7 @@ export function createCore(ports: CorePorts): Core {
       )
     } else {
       const stored = await secrets.read()
+      if (isStopped()) return
       if (stored.status === 'unreadable' || stored.status === 'io-error') {
         console.error(`[secrets] ${stored.problem}`)
       }
@@ -453,10 +472,16 @@ export function createCore(ports: CorePorts): Core {
   }
 
   async function start(): Promise<void> {
+    if (isStopped()) return
     // A failure here must not stop the app: the user needs Settings to fix whatever it was.
     await startServices().catch((err: unknown) => {
       console.error('[services] Failed to start:', err)
     })
+    if (isStopped()) {
+      // Shut down meanwhile: nothing may be built that nobody would stop.
+      services = null
+      return
+    }
     // Creating the manager connects nothing: it only derives its status from the config and the
     // stored pins, which are offline reads. The one launch-time connect is the host's call to
     // `connectOnLaunch()`, and only for a console a previous session connected to successfully
@@ -481,6 +506,7 @@ export function createCore(ports: CorePorts): Core {
   }
 
   function shutdown(): void {
+    stopped = true
     // References first, so nothing that still runs finds them and starts something again.
     const manager = connection
     connection = null

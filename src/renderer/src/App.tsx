@@ -72,6 +72,7 @@ import { useFullScreen } from './features/window/useFullScreen'
 import { initialScreen, type Screen } from './initialScreen'
 import { navClass } from './navClass'
 import { navScreens, screenAvailable, type NavScreen } from './navScreens'
+import { canEdit, doorsAvailable } from './state/access'
 import { useAppStore } from './state/appStore'
 import { blockUnload, confirmLeave } from './state/unsavedGuard'
 import { ConfirmHost, confirmDialog } from './ui/ConfirmDialog'
@@ -102,7 +103,8 @@ export function App(): JSX.Element {
   const load = useAppStore((s) => s.load)
   const subscribe = useAppStore((s) => s.subscribe)
   // DOOR-0: the saved switch, not Settings' unsaved checkbox.
-  const accessEnabled = useAppStore((s) => s.settings?.console.accessEnabled ?? false)
+  const accessEnabled =
+    useAppStore((s) => s.settings?.console.accessEnabled ?? false) && doorsAvailable()
   // MODE-1: Protect until the first load says otherwise.
   const loadedMode = useAppStore((s) => s.settings?.mode ?? null)
   const mode = loadedMode ?? 'protect'
@@ -154,7 +156,9 @@ export function App(): JSX.Element {
       // form, the certificate panel and the re-pin confirmation mid-setup. The updater keeps a
       // choice the user managed to make while the load was still running.
       const { settings, secretsStored } = useAppStore.getState()
-      const first = initialScreen(settings, secretsStored)
+      const start = initialScreen(settings, secretsStored)
+      // A View-only device has nothing to set up in Settings (DEV-2).
+      const first = start === 'settings' && !canEdit() ? 'cameras' : start
       setScreen((chosen) => chosen ?? first)
     })()
     return unsubscribe

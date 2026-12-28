@@ -30,6 +30,19 @@ vi.mock('undici', async (importOriginal) => ({
   fetch: vi.fn(() => Promise.reject(new Error('no network in this test'))),
 }))
 
+/** Runs before every write of config.json; reject to fail the write. */
+const beforeConfigWrite = vi.hoisted(() => vi.fn(() => Promise.resolve()))
+vi.mock('../../src/core/fs/atomic', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../src/core/fs/atomic')>()
+  return {
+    ...original,
+    writeFileAtomic: async (...args: Parameters<typeof original.writeFileAtomic>) => {
+      if (args[0].endsWith('config.json')) await beforeConfigWrite()
+      await original.writeFileAtomic(...args)
+    },
+  }
+})
+
 const API_KEY = 'vp-test-api-key-NEVER-LOG-THIS'
 const ACCESS_TOKEN = 'vp-test-access-token-NEVER-LOG-THIS'
 const STREAM_ID = 'rtsp-00000000-0000-4000-8000-000000000001'
@@ -62,6 +75,7 @@ beforeEach(async () => {
   lines = []
   cores = []
   vi.mocked(spawn).mockClear()
+  beforeConfigWrite.mockClear()
   vi.mocked(execFile).mockClear()
   vi.mocked(undiciFetch).mockClear()
   for (const method of ['debug', 'log', 'info', 'warn', 'error'] as const) {
@@ -236,6 +250,41 @@ describe('a startup problem is logged, never fatal', () => {
   })
 })
 
+/** A config from schemaVersion 1, which `load()` upgrades and `start()` writes back. */
+async function writeOldConfig(): Promise<string> {
+  const text = JSON.stringify({ schemaVersion: 1, console: { host: '192.0.2.10' }, views: [] })
+  await writeFile(configPath(), text)
+  return text
+}
+
+describe('an upgraded config', () => {
+  it('is written back once', async () => {
+    await writeOldConfig()
+    const { core } = setup()
+    await core.start()
+    const stored = ConfigSchema.parse(JSON.parse(await readFile(configPath(), 'utf8')))
+    expect(stored.schemaVersion).toBe(CONFIG_SCHEMA_VERSION)
+    expect(errors()).toBe('')
+  })
+
+  it('that cannot be written back is logged, and the secrets are still loaded', async () => {
+    await storeSecrets()
+    const before = await writeOldConfig()
+    beforeConfigWrite.mockRejectedValueOnce(new Error('ENOSPC: no space left'))
+    const { core } = setup()
+    await core.start()
+
+    expect(errors()).toMatch(/\[config\] Could not save the upgraded config:.*ENOSPC/)
+    expect(errors()).not.toContain('[services]')
+    expect(await readFile(configPath(), 'utf8')).toBe(before)
+    expect(core.services()?.current.schemaVersion).toBe(CONFIG_SCHEMA_VERSION)
+    expect(core.services()?.current.console.host).toBe('192.0.2.10')
+    expect(core.services()?.credentials.protectApiKey).toBe(API_KEY)
+    expect(core.connection()).not.toBeNull()
+    expect(core.streams()).not.toBeNull()
+  })
+})
+
 describe('stored secrets (CON-2, NFR-9)', () => {
   it('are loaded into the credentials and listed for the log redactor', async () => {
     await storeSecrets()
@@ -367,6 +416,68 @@ describe('shutdown()', () => {
       core.shutdown()
     }).not.toThrow()
     expectNothingBuilt(core)
+  })
+
+  /** Nothing built, no services, and no secret kept, however far `start()` had come. */
+  function expectNeverStarted(core: Core): void {
+    expectNothingBuilt(core)
+    expect(core.services()).toBeNull()
+    expect(core.logSecrets()).toEqual([])
+    expect(errors()).toBe('')
+  }
+
+  it('right after start() was called leaves nothing built', async () => {
+    await storeSecrets()
+    const before = await writeOldConfig()
+    const { core } = setup()
+    const starting = core.start()
+    core.shutdown()
+    await starting
+
+    expectNeverStarted(core)
+    // Nor is anything written once it was told to stop.
+    expect(await readFile(configPath(), 'utf8')).toBe(before)
+  })
+
+  it('while start() writes the upgraded config leaves nothing built', async () => {
+    await storeSecrets()
+    await writeOldConfig()
+    const { core } = setup()
+    beforeConfigWrite.mockImplementationOnce(() => {
+      // Published by now: this is the later half of `startServices`.
+      expect(core.services()).not.toBeNull()
+      core.shutdown()
+      return Promise.resolve()
+    })
+    await core.start()
+    expect(beforeConfigWrite).toHaveBeenCalledTimes(1)
+    expectNeverStarted(core)
+  })
+
+  it('while start() reads the secrets leaves nothing built', async () => {
+    await storeSecrets()
+    const decrypt = fakeCrypto()
+    const { core } = setup({
+      prepareCrypto: () => ({
+        crypto: fakeCrypto({
+          decryptString: (encrypted) => {
+            core.shutdown()
+            return decrypt.decryptString(encrypted)
+          },
+        }),
+        keystorePlainText: false,
+      }),
+    })
+    await core.start()
+    expectNeverStarted(core)
+  })
+
+  it('is for good: a later start() does nothing', async () => {
+    const { core, ports } = setup()
+    core.shutdown()
+    await core.start()
+    expectNeverStarted(core)
+    expect(ports.prepareCrypto).not.toHaveBeenCalled()
   })
 
   it('stops the parts once, drops them at once, and is safe a second time', async () => {

@@ -26,6 +26,7 @@
 import { useState, type JSX } from 'react'
 import { MAX_DOOR_CUSTOM_MINUTES, type DoorAction, type IpcError } from '@shared/ipc'
 import { CameraIcon, DoorIcon, DoorOpenIcon, LockIcon, LockOpenIcon, XIcon } from '../../ui/icons'
+import { canEdit } from '../../state/access'
 import { StatusLine } from '../../ui/StatusLine'
 import { AddPicker } from './AddPicker'
 import {
@@ -99,7 +100,9 @@ export function DoorCardView({
     </span>
   )
   // Nothing to add for a door with no hub or one the list lacks; what is linked can be unlinked.
-  const canAdd = listed && !noHub
+  // Links are an Editor's to change (DEV-2); every other control here is every device's.
+  const editor = canEdit()
+  const canAdd = editor && listed && !noHub
   return (
     <li className="card doorCard" aria-labelledby={headingId}>
       {/* Two lines are always reserved, so the controls line up across the cards of a row. */}
@@ -132,18 +135,20 @@ export function DoorCardView({
                 <li key={camera.cameraId} className="doorCard__camera">
                   <CameraIcon />
                   <span className="doorCard__cameraName">{camera.label}</span>
-                  <button
-                    type="button"
-                    className="button button--ghost button--icon button--sm"
-                    aria-disabled={saving}
-                    aria-label={`Unlink ${camera.label} from ${card.title}`}
-                    title={`Unlink ${camera.label} from ${card.title}`}
-                    onClick={() => {
-                      if (!saving) onUnlink(camera.cameraId)
-                    }}
-                  >
-                    <XIcon />
-                  </button>
+                  {editor ? (
+                    <button
+                      type="button"
+                      className="button button--ghost button--icon button--sm"
+                      aria-disabled={saving}
+                      aria-label={`Unlink ${camera.label} from ${card.title}`}
+                      title={`Unlink ${camera.label} from ${card.title}`}
+                      onClick={() => {
+                        if (!saving) onUnlink(camera.cameraId)
+                      }}
+                    >
+                      <XIcon />
+                    </button>
+                  ) : null}
                 </li>
               ))}
             </ul>

@@ -10,6 +10,7 @@ export default tseslint.config(
       'node_modules/',
       'out/',
       'dist/',
+      'out-server/',
       'resources/bin/',
       // Spike outputs (gitignored), e.g. the P0.5 staged page.
       'scripts/spikes/output/',
@@ -35,7 +36,15 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/core/**', 'src/main/**', 'src/preload/**', 'scripts/**', 'tests/**', '*.config.*'],
+    files: [
+      'src/core/**',
+      'src/server/**',
+      'src/main/**',
+      'src/preload/**',
+      'scripts/**',
+      'tests/**',
+      '*.config.*',
+    ],
     languageOptions: { globals: globals.node },
   },
   {
@@ -75,7 +84,7 @@ export default tseslint.config(
     languageOptions: { globals: globals.browser },
   },
   {
-    files: ['src/renderer/**/*.{ts,tsx}'],
+    files: ['src/renderer/**/*.{ts,tsx}', 'src/web/**/*.{ts,tsx}'],
     languageOptions: { globals: globals.browser },
     plugins: { 'react-hooks': reactHooks },
     rules: reactHooks.configs.recommended.rules,

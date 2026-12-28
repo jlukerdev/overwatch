@@ -14,7 +14,9 @@ import {
   parseCellIndex,
   resizeDropsCameras,
   startDraft,
+  saveOver,
   syncDraft,
+  VIEW_CHANGED_ELSEWHERE,
 } from '../../src/renderer/src/features/viewEditor/viewEditorHelpers'
 
 function view(name = 'Front', cols = 2, rows = 2): View {
@@ -49,12 +51,18 @@ describe('syncDraft', () => {
     expect(syncDraft(startDraft(before), after)).toEqual({ base: after, draft: after })
   })
 
-  it('keeps unsaved changes when the stored View changes under them', () => {
+  it('keeps unsaved changes, and what they were based on, when the stored View changes', () => {
+    const before = view()
+    const state = { base: before, draft: { ...before, name: 'Edited' } }
+    expect(syncDraft(state, { ...before, gap: 8 })).toBe(state)
+  })
+
+  it('takes over a new object that says the same, under unsaved changes', () => {
     const before = view()
     const draft = { ...before, name: 'Edited' }
-    const after = { ...before, gap: 8 }
-    const next = syncDraft({ base: before, draft }, after)
-    expect(next.base).toBe(after)
+    const again = structuredClone(before)
+    const next = syncDraft({ base: before, draft }, again)
+    expect(next.base).toBe(again)
     expect(next.draft).toBe(draft)
   })
 
@@ -65,6 +73,18 @@ describe('syncDraft', () => {
     const next = syncDraft({ base: before, draft }, stored)
     expect(next).toEqual({ base: stored, draft: stored })
     expect(next.draft).toBe(stored)
+  })
+})
+
+describe('saveOver', () => {
+  it('saves over the View the draft was started from, and refuses any other version', () => {
+    const base = view()
+    const next = { ...base, name: 'Edited' }
+    expect(saveOver(base, next)(structuredClone(base))).toBe(next)
+    expect(saveOver(base, next)({ ...base, gap: 8 })).toEqual({
+      ok: false,
+      reason: VIEW_CHANGED_ELSEWHERE,
+    })
   })
 })
 

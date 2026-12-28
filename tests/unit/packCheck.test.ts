@@ -132,6 +132,7 @@ describe('checkPackagedGo2rtc', () => {
     ['win32', 'x64', pe(PE_AMD64)],
     ['win32', 'arm64', pe(PE_ARM64)],
     ['linux', 'arm64', elf(EM_AARCH64)],
+    ['linux', 'x64', elf(EM_X86_64)],
   ])('passes a correct %s-%s package', (platform, arch, header) => {
     expect(checkPackagedGo2rtc(manifest, platform, arch, packaged(header))).toEqual([])
   })
@@ -142,9 +143,9 @@ describe('checkPackagedGo2rtc', () => {
   })
 
   it('rejects a target the manifest does not know', () => {
-    const problems = checkPackagedGo2rtc(manifest, 'linux', 'x64', packaged(elf(EM_X86_64)))
+    const problems = checkPackagedGo2rtc(manifest, 'freebsd', 'x64', packaged(elf(EM_X86_64)))
     expect(problems).toHaveLength(1)
-    expect(problems[0]).toMatch(/linux-x64 is not a target/)
+    expect(problems[0]).toMatch(/freebsd-x64 is not a target/)
     expect(checkPackagedGo2rtc(manifest, 'darwin', 'universal', packaged(machO(1)))[0]).toMatch(
       /darwin-universal is not a target/,
     )

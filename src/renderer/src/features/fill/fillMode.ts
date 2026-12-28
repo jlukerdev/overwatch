@@ -163,6 +163,27 @@ export function filledQuality(
   }
 }
 
+/** What a cell's quality picker may offer (`offeredPicker`). */
+export interface OfferedPicker {
+  /** `null` is no picker at all; otherwise what the grid picker's "Default (X)" names. */
+  readonly inherited: Quality | null
+  readonly canSave: boolean
+}
+
+/**
+ * The picker on a View this device may not change (DEV-2/3): none in the grid, where a pick is saved.
+ * While filled it stays, without Save, because a pick there stores nothing (QUAL-5).
+ */
+export function offeredPicker(
+  mayEdit: boolean,
+  filled: boolean,
+  inherited: Quality | null,
+  canSave: boolean,
+): OfferedPicker {
+  if (mayEdit) return { inherited, canSave }
+  return { inherited: filled ? inherited : null, canSave: false }
+}
+
 /**
  * What the filled cell plays: the pick over QUAL-5's chain (`slotFillQuality`), except on the
  * package channel, which no pick changes (header).

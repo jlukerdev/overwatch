@@ -121,6 +121,8 @@ describe('answers', () => {
       pairedAt: 1,
       lastSeenAt: 2,
       online: true,
+      paired: true,
+      personalViews: 2,
     }
     expect(DeviceSchema.parse({ ...device, tokenHash: 'secret' })).toEqual(device)
     const session = { paired: true, deviceId: ID, name: 'iPad', role: 'editor' }

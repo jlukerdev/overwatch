@@ -27,6 +27,7 @@ import {
   FILL_FIT,
   fillClickStep,
   filledQuality,
+  offeredPicker,
   filledSlotKey,
   isFillExitKey,
   pickAfterFillSave,
@@ -363,5 +364,19 @@ describe('fill quality session pick (QUAL-5)', () => {
     ]) {
       expect(pickAfterFillSave(newer, pick)).toBe(newer)
     }
+  })
+})
+
+describe('offeredPicker (DEV-2/3)', () => {
+  it('changes nothing on a View this device may change', () => {
+    expect(offeredPicker(true, false, 'low', false)).toEqual({ inherited: 'low', canSave: false })
+    expect(offeredPicker(true, true, 'low', true)).toEqual({ inherited: 'low', canSave: true })
+  })
+
+  it('leaves only the fill picker, without Save, on one it may not', () => {
+    expect(offeredPicker(false, false, 'low', false).inherited).toBeNull()
+    expect(offeredPicker(false, true, 'low', true)).toEqual({ inherited: 'low', canSave: false })
+    // The package channel has no picker anywhere.
+    expect(offeredPicker(false, true, null, false).inherited).toBeNull()
   })
 })

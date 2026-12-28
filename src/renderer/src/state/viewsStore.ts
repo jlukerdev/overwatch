@@ -7,17 +7,17 @@
 // a failed save, say, it would show a View main never stored. So this module is three things layered
 // on that one copy:
 //
-//  1. **Pure list operations** (rename, duplicate, delete, reorder, the active-View fallback and the
-//     neighbour a deletion moves to). Exported, so they are tested in the node environment without
-//     a store or a window.
+//  1. **Pure list rules** (the active-View fallback, the neighbour a deletion moves to, the two
+//     groups of a server). Exported, so they are tested in the node environment without a store or
+//     a window.
 //  2. **Selectors and hooks** over the app store: the View list and the active View.
-//  3. **Actions** that compute the next list with (1), send it with `setViews` / `setLastView`, and
+//  3. **Actions** that send one change (`changeViews`, src/shared/viewChanges.ts) or `setLastView`, and
 //     let the app store fold the answer in. Each hands back the `IpcResult`, as the app store's own
 //     actions do, so the control the user just used can show a failure next to itself.
 //
-// Mutations are **queued**, one at a time, and each computes its list from the store as it is when
-// its turn comes, not when it was called. Two quick edits (a rename, then a drag) would otherwise both
-// start from the same list, and the second save would silently undo the first.
+// Mutations are **queued**, one at a time, and each computes its change from the store as it is when
+// its turn comes, not when it was called. Two quick edits (a rename, then a quality) would otherwise
+// both start from the same View, and the second would be refused.
 import { type AppState, type Camera, type IpcResult, ipcFail } from '@shared/ipc'
 import { ViewSchema, type AppMode, type View } from '@shared/models'
 import {
@@ -29,7 +29,9 @@ import {
   type LayoutResult,
 } from '@shared/viewLayout'
 import { cameraDisplayName, sortCameras } from '@shared/cameraOrder'
+import type { ViewChange, ViewScope } from '@shared/viewChanges'
 import { sortStreams } from '../features/streams/streamForm'
+import { isPersonalView, mayEditView } from './access'
 import { useAppStore, type AppStoreState } from './appStore'
 
 // -------------------------------------------------------------------------------------------------
@@ -110,69 +112,45 @@ export function starterPreset(cameraCount: number): LayoutPreset {
   return fits ?? UNIFORM_PRESETS[UNIFORM_PRESETS.length - 1] ?? DEFAULT_LAYOUT_PRESET
 }
 
-/** The list with View `id` renamed. Unchanged when no View has that id. */
-export function renameViewIn(views: readonly View[], id: string, name: string): View[] {
-  return views.map((view) => (view.id === id ? { ...view, name } : view))
-}
-
-/**
- * The list with a copy of View `id` inserted **right after** it, under `newId` and `"<name> copy"`.
- * A deep copy, so editing the duplicate's cells can never reach the original's. Unchanged when no
- * View has that id.
- */
-export function duplicateViewIn(views: readonly View[], id: string, newId: string): View[] {
-  const index = views.findIndex((view) => view.id === id)
-  const original = views[index]
-  if (original === undefined) return [...views]
-  const copy: View = { ...structuredClone(original), id: newId, name: `${original.name} copy` }
-  return [...views.slice(0, index + 1), copy, ...views.slice(index + 1)]
-}
-
-/** The list without View `id`. */
-export function deleteViewIn(views: readonly View[], id: string): View[] {
-  return views.filter((view) => view.id !== id)
-}
-
-/**
- * VIEW-3: the list with the View at `from` moved to `to` (both indexes into the list as it is now),
- * or `null` when either index is out of range. `to` is where the View ends up, so moving index 0 to
- * the last index puts it last.
- */
-export function reorderViewsIn(views: readonly View[], from: number, to: number): View[] | null {
-  const inRange = (n: number): boolean => Number.isInteger(n) && n >= 0 && n < views.length
-  if (!inRange(from) || !inRange(to)) return null
-  const next = [...views]
-  const [moved] = next.splice(from, 1)
-  if (moved === undefined) return null
-  next.splice(to, 0, moved)
-  return next
-}
-
 /**
  * Where the active View goes when View `id` is deleted (VIEW-4/6): the View after it, or the one
  * before it when it was last, or `null` when it was the only one. The neighbour rather than the
- * first View, so deleting from the middle of a long list leaves the user where they were.
+ * first View, so deleting from the middle of a long list leaves the user where they were. Within its
+ * own group first (DEV-3), then any other View.
  */
-export function neighbourAfterDelete(views: readonly View[], id: string): string | null {
-  const index = views.findIndex((view) => view.id === id)
+export function neighbourAfterDelete(
+  views: readonly View[],
+  id: string,
+  personalViewIds?: readonly string[],
+): string | null {
+  const personal = isPersonalView(id, personalViewIds)
+  const group = views.filter((view) => isPersonalView(view.id, personalViewIds) === personal)
+  const index = group.findIndex((view) => view.id === id)
   if (index === -1) return null
-  return (views[index + 1] ?? views[index - 1] ?? null)?.id ?? null
+  const next = group[index + 1] ?? group[index - 1] ?? views.find((view) => view.id !== id)
+  return next?.id ?? null
 }
 
-/**
- * The `lastViewId` to store once View `id` is deleted. The *effective* active View is what matters
- * (`resolveActiveView`), not the raw id: with a dangling `lastViewId` the user is looking at the
- * first View, so deleting that one has to move them too — and deleting any other View writes the
- * effective id back, which heals the dangling one as a side effect.
- */
-export function activeAfterDelete(
+/** DEV-3: one of the two lists a server shows, with where it starts in the whole list. */
+export interface ViewGroup {
+  readonly scope: ViewScope
+  readonly views: readonly View[]
+  /** The index of its first View in the whole list: the number keys count through both groups. */
+  readonly start: number
+}
+
+/** The global Views, then this device's own; `null` on the desktop, which has one plain list. */
+export function viewGroups(
   views: readonly View[],
-  lastViewId: string | null,
-  id: string,
-): string | null {
-  const active = resolveActiveView(views, lastViewId)
-  if (active === null) return null
-  return active.id === id ? neighbourAfterDelete(views, id) : active.id
+  personalViewIds: readonly string[] | undefined,
+): readonly ViewGroup[] | null {
+  if (personalViewIds === undefined) return null
+  const own = (view: View): boolean => isPersonalView(view.id, personalViewIds)
+  const global = views.filter((view) => !own(view))
+  return [
+    { scope: 'global', views: global, start: 0 },
+    { scope: 'personal', views: views.filter(own), start: global.length },
+  ]
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -230,6 +208,16 @@ export function useActiveView(): View | null {
   return useAppStore(selectActiveView)
 }
 
+/** React hook: `AppState.personalViewIds`; `undefined` on the desktop (./access.ts). */
+export function usePersonalViewIds(): readonly string[] | undefined {
+  return useAppStore((state) => state.personalViewIds)
+}
+
+/** React hook: whether this device may change View `id`. */
+export function useMayEditView(id: string): boolean {
+  return useAppStore((state) => mayEditView(id, state.personalViewIds))
+}
+
 // -------------------------------------------------------------------------------------------------
 // Actions
 
@@ -250,117 +238,150 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
   return run
 }
 
-/**
- * The persisted pair as it is right now, with the app mode it belongs to (MODE-4: main refuses a
- * save whose mode is no longer the stored one), or `null` before the first load.
- */
-function current(): { views: View[]; lastViewId: string | null; mode: AppMode } | null {
-  const settings = useAppStore.getState().settings
-  return settings === null
-    ? null
-    : { views: settings.views, lastViewId: settings.lastViewId, mode: settings.mode }
+interface CurrentViews {
+  readonly views: readonly View[]
+  readonly lastViewId: string | null
+  /** MODE-4: main refuses a change whose mode is no longer the stored one. */
+  readonly mode: AppMode
+  readonly personalViewIds: readonly string[] | undefined
+}
+
+/** The stored Views as they are right now, or `null` before the first load. */
+function current(): CurrentViews | null {
+  const { settings, personalViewIds } = useAppStore.getState()
+  if (settings === null) return null
+  const { views, lastViewId, mode } = settings
+  return { views, lastViewId, mode, personalViewIds }
 }
 
 function notFound(id: string): IpcResult<never> {
   return ipcFail('not-found', `There is no View with id ${JSON.stringify(id)}.`)
 }
 
+/** What a mutation sends. `lastViewId` absent leaves the active View as it is. */
+interface PlannedChange {
+  readonly change: ViewChange
+  readonly lastViewId?: string | null
+}
+
 /**
- * One queued mutation: read the current pair, let `plan` compute the next one (or refuse), send
- * it. `plan` runs inside the queue, so it always sees the result of the mutation before it.
+ * One queued mutation: read the current Views, let `plan` compute the change (or refuse), send it.
+ * `plan` runs inside the queue, so it always sees the result of the mutation before it.
  */
-function mutate(
-  plan: (now: {
-    views: View[]
-    lastViewId: string | null
-  }) => { views: View[]; lastViewId: string | null } | IpcResult<never>,
-): ViewResult {
+function mutate(plan: (now: CurrentViews) => PlannedChange | IpcResult<never>): ViewResult {
   return enqueue(async () => {
     const now = current()
     if (now === null) return ipcFail('not-ready', NOT_LOADED, { retryable: true })
     const next = plan(now)
     if ('ok' in next) return next
-    // Only the pair `plan` returned, plus the mode of the list it was computed from (MODE-4).
-    return useAppStore
-      .getState()
-      .setViews({ views: next.views, lastViewId: next.lastViewId, mode: now.mode })
+    return useAppStore.getState().changeViews({ ...next, mode: now.mode })
   })
+}
+
+/** A mutation of one View that has to exist. */
+function mutateView(
+  id: string,
+  plan: (view: View, now: CurrentViews) => PlannedChange | IpcResult<never>,
+): ViewResult {
+  return mutate((now) => {
+    const view = now.views.find((candidate) => candidate.id === id)
+    return view === undefined ? notFound(id) : plan(view, now)
+  })
+}
+
+/** A deep copy under a new id, so nothing done to the copy can reach the original. */
+function addCopy(view: View, name: string, scope: ViewScope, after: string | null): PlannedChange {
+  const copy: View = { ...structuredClone(view), id: crypto.randomUUID(), name }
+  return { change: { kind: 'add', scope, view: copy, after }, lastViewId: copy.id }
 }
 
 export const viewsActions = {
   /**
-   * VIEW-3: a new View laid out as `preset` (2×2 by default), appended to the list and made active —
-   * creating a View is always followed by looking at it, or editing it. Its cells are empty, or
-   * filled one camera each from `cameraIds` in order (`assignCameras`); the Live screen's "Create a
-   * View" passes the inventory in the camera list's order to make a first View that shows something.
+   * VIEW-3: a new View laid out as `preset` (2×2 by default), last in its scope's list and made
+   * active: creating a View is always followed by looking at it, or editing it. Its cells are empty,
+   * or filled one camera each from `cameraIds` in order (`assignCameras`); the Live screen's "Create
+   * a View" passes the inventory in the camera list's order to make a first View that shows something.
    */
-  createView(name: string, preset?: LayoutPreset, cameraIds?: readonly string[]): ViewResult {
-    return mutate(({ views }) => {
+  createView(
+    name: string,
+    preset?: LayoutPreset,
+    cameraIds?: readonly string[],
+    scope: ViewScope = 'global',
+  ): ViewResult {
+    return mutate(() => {
       const view = createViewFromPreset(
         crypto.randomUUID(),
         name.trim(),
         preset ?? DEFAULT_LAYOUT_PRESET,
         cameraIds,
       )
-      return { views: [...views, view], lastViewId: view.id }
+      return { change: { kind: 'add', scope, view, after: null }, lastViewId: view.id }
     })
   },
 
   /** VIEW-3. The name is trimmed; an empty one is refused at the IPC boundary (`ViewSchema`). */
   renameView(id: string, name: string): ViewResult {
-    return mutate(({ views, lastViewId }) => {
-      if (!views.some((view) => view.id === id)) return notFound(id)
-      return { views: renameViewIn(views, id, name.trim()), lastViewId }
-    })
+    return mutateView(id, (base) => ({
+      change: { kind: 'update', base, view: { ...base, name: name.trim() } },
+    }))
   },
 
   /** VIEW-3: a copy right after the original, made active so the user is looking at the copy. */
   duplicateView(id: string): ViewResult {
-    return mutate(({ views }) => {
-      if (!views.some((view) => view.id === id)) return notFound(id)
-      const newId = crypto.randomUUID()
-      return { views: duplicateViewIn(views, id, newId), lastViewId: newId }
-    })
+    return mutateView(id, (view, { personalViewIds }) =>
+      addCopy(
+        view,
+        `${view.name} copy`,
+        isPersonalView(id, personalViewIds) ? 'personal' : 'global',
+        id,
+      ),
+    )
   },
 
-  /** VIEW-3. Deleting the active View moves to its neighbour (`activeAfterDelete`). */
+  /** DEV-3: a copy with the same name at the end of the other list, made active. */
+  copyView(id: string, scope: ViewScope): ViewResult {
+    return mutateView(id, (view) => addCopy(view, view.name, scope, null))
+  },
+
+  /** VIEW-3. Deleting the View on screen moves to its neighbour (`neighbourAfterDelete`). */
   deleteView(id: string): ViewResult {
-    return mutate(({ views, lastViewId }) => {
-      if (!views.some((view) => view.id === id)) return notFound(id)
-      return {
-        views: deleteViewIn(views, id),
-        lastViewId: activeAfterDelete(views, lastViewId, id),
-      }
-    })
+    return mutateView(id, (_view, { views, lastViewId, personalViewIds }) => ({
+      change: { kind: 'delete', id },
+      ...(resolveActiveView(views, lastViewId)?.id === id
+        ? { lastViewId: neighbourAfterDelete(views, id, personalViewIds) }
+        : {}),
+    }))
   },
 
-  /** VIEW-3: move the View at index `from` to index `to`. The active View does not change. */
+  /**
+   * VIEW-3: move the View at index `from` to index `to`, both in the whole list and in the same
+   * scope (DEV-3). The active View does not change.
+   */
   reorderViews(from: number, to: number): ViewResult {
-    return mutate(({ views, lastViewId }) => {
-      const next = reorderViewsIn(views, from, to)
-      if (next === null) {
-        return ipcFail(
-          'bad-request',
-          `Cannot move View ${String(from)} to ${String(to)}: there are ${String(views.length)}.`,
-        )
+    return mutate(({ views, personalViewIds }) => {
+      const moved = views[from]
+      const target = views[to]
+      const personal = (view: View): boolean => isPersonalView(view.id, personalViewIds)
+      if (moved === undefined || target === undefined || personal(moved) !== personal(target)) {
+        return ipcFail('bad-request', `Cannot move View ${String(from)} to ${String(to)}.`)
       }
-      return { views: next, lastViewId }
+      const next = views.toSpliced(from, 1)[to]
+      const before = next !== undefined && personal(next) === personal(moved) ? next.id : null
+      return { change: { kind: 'move', id: moved.id, before } }
     })
   },
 
   /**
-   * Any change to one View: a layout operation, a cell edit, the fit, the gap. `updater` gets a
-   * copy of the View as stored now and returns the new one — or a `LayoutResult` straight from ./viewLayout, so
-   * `updateView(id, (v) => mergeCells(v, rect))` works and a refused merge comes back as a
-   * `bad-request` carrying the operation's own reason. The id cannot be changed through here.
+   * Any change to one View as stored now: a layout operation, a cell edit, the fit, the gap.
+   * `updater` gets a copy of it and returns the new one, or a `LayoutResult` straight from
+   * ./viewLayout, so `updateView(id, (v) => mergeCells(v, rect))` works and a refused merge comes
+   * back as a `bad-request` carrying the operation's own reason. The id cannot be changed here.
    */
   updateView(id: string, updater: (view: View) => ViewUpdate): ViewResult {
-    return mutate(({ views, lastViewId }) => {
-      const existing = views.find((view) => view.id === id)
-      if (existing === undefined) return notFound(id)
+    return mutateView(id, (base) => {
       // A copy: an updater that edits its argument in place must not change the app store's View
       // before main has accepted the result (rule 3 in src/shared/ipc.ts).
-      const update = updater(structuredClone(existing))
+      const update = updater(structuredClone(base))
       let next: View
       if ('ok' in update) {
         if (!update.ok) return ipcFail('bad-request', update.reason)
@@ -368,9 +389,16 @@ export const viewsActions = {
       } else {
         next = update
       }
-      const updated: View = { ...next, id }
-      return { views: views.map((view) => (view === existing ? updated : view)), lastViewId }
+      return { change: { kind: 'update', base, view: { ...next, id } } }
     })
+  },
+
+  /**
+   * The View editor's Save: `view`, made from `base`. Refused when what is stored by then is not
+   * `base` any more, so another device's change is never undone.
+   */
+  saveView(base: View, view: View): ViewResult {
+    return mutate(() => ({ change: { kind: 'update', base, view: { ...view, id: base.id } } }))
   },
 
   /**

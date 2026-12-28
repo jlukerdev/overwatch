@@ -140,7 +140,7 @@ export function createBridge(transport: BridgeTransport, version: string): ViewP
     snapshot: (input): Promise<IpcResult<SnapshotResult>> => call(transport, IPC.snapshot, input),
     ensureStream: (input): Promise<IpcResult<StreamHandle>> =>
       call(transport, IPC.ensureStream, input),
-    setViews: (input): Promise<IpcResult<AppState>> => call(transport, IPC.setViews, input),
+    changeViews: (input): Promise<IpcResult<AppState>> => call(transport, IPC.changeViews, input),
     setLastView: (input): Promise<IpcResult<AppState>> => call(transport, IPC.setLastView, input),
     setDefaultView: (input): Promise<IpcResult<AppState>> =>
       call(transport, IPC.setDefaultView, input),

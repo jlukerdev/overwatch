@@ -35,7 +35,7 @@ import {
   type SetAccessPollingInput,
   type SetDoorLinksInput,
   type SetStreamsInput,
-  type SetViewsInput,
+  type ChangeViewsInput,
   type Settings,
   type SnapshotInput,
   type SnapshotResult,
@@ -65,6 +65,8 @@ export interface AppStoreState {
   cameras: Camera[]
   /** OverWatch Server only: what a save of `settings`' Views or door links is based on. */
   revisions: AppState['revisions']
+  /** OverWatch Server only (DEV-3): which of `settings.views` are this device's own. */
+  personalViewIds: AppState['personalViewIds']
   /**
    * DOOR-6: the lock state of the linked doors main currently knows, by Access door id. A linked
    * door that is missing is **unknown** and is drawn neutral (features/door/doorState.ts). Always
@@ -121,7 +123,7 @@ export interface AppStoreState {
    * VIEW-3/6: persist a new View list and active View. Called by the View store (viewsStore.ts),
    * which computes the list; this only sends it and folds the answer, like every other mutation.
    */
-  setViews: (input: SetViewsInput) => Promise<IpcResult<AppState>>
+  changeViews: (input: ChangeViewsInput) => Promise<IpcResult<AppState>>
   /**
    * VIEW-4/6: switch the active View. `mode` is the app mode of the list `viewId` was picked from
    * (MODE-4), refused by main once it is no longer the stored mode.
@@ -235,13 +237,16 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
   let doorsScreenCalls = 0
   let doorsScreenPushes = 0
 
-  /** Folds a mutating call's `AppState` into the store and passes the result through unchanged. */
-  const fold = (result: IpcResult<AppState>): IpcResult<AppState> => {
-    if (result.ok) {
-      answers += 1
-      set(fromAppState(result.value))
-    }
-    return result
+  /**
+   * Folds a mutating call's `AppState` into the store and passes the result on, with the View this
+   * page shows (`keepShownView`). `asked` is the View the call itself moved to, if it did.
+   */
+  const fold = (result: IpcResult<AppState>, asked?: string | null): IpcResult<AppState> => {
+    if (!result.ok) return result
+    answers += 1
+    const value = keepShownView(get().settings, result.value, asked)
+    set(fromAppState(value))
+    return { ok: true, value }
   }
 
   /**
@@ -249,9 +254,12 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
    * state is read again when another answer landed during the call, and when the call was refused:
    * the likely reason is a change this page has not seen. `revisions` is what tells a server.
    */
-  const mutate = async (call: () => Promise<IpcResult<AppState>>): Promise<IpcResult<AppState>> => {
+  const mutate = async (
+    call: () => Promise<IpcResult<AppState>>,
+    asked?: string | null,
+  ): Promise<IpcResult<AppState>> => {
     const before = answers
-    const result = fold(await call())
+    const result = fold(await call(), asked)
     const settled = result.ok && answers === before + 1
     if (!settled && get().revisions !== undefined) void get().refresh()
     return result
@@ -270,8 +278,9 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
         continue
       }
       answers += 1
-      const { connection, cameras, ...rest } = fromAppState(result.value)
       const current = get()
+      const value = keepShownView(current.settings, result.value)
+      const { connection, cameras, ...rest } = fromAppState(value)
       const next = pushes === pushesBefore ? { connection, cameras, ...rest } : rest
       const old = Object.fromEntries(
         Object.keys(next).map((key) => [key, current[key as keyof AppStoreState]]),
@@ -294,6 +303,7 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
     connection: null,
     cameras: [],
     revisions: undefined,
+    personalViewIds: undefined,
     doorStates: NO_DOOR_STATES,
     doorsScreen: NO_DOORS_SCREEN,
     fullScreen: false,
@@ -325,6 +335,7 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
           keystorePlainText: snapshot.keystorePlainText,
           secretsStored: snapshot.secretsStored,
           revisions: snapshot.revisions,
+          personalViewIds: snapshot.personalViewIds,
         })
         return
       }
@@ -412,8 +423,8 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
     snapshot: async (input) => bridge().snapshot(input),
     cameraStreamQualities: async (cameraId) => bridge().cameraStreamQualities({ cameraId }),
     setStreams: (input) => mutate(() => bridge().setStreams(input)),
-    setViews: (input) => mutate(() => bridge().setViews(based(input, get().revisions?.views))),
-    setLastView: (viewId, mode) => mutate(() => bridge().setLastView({ viewId, mode })),
+    changeViews: (input) => mutate(() => bridge().changeViews(input), input.lastViewId),
+    setLastView: (viewId, mode) => mutate(() => bridge().setLastView({ viewId, mode }), viewId),
     setDefaultView: (defaultViewId, mode) =>
       mutate(() => bridge().setDefaultView({ defaultViewId, mode })),
     setLaunchFullScreen: (launchFullScreen) =>
@@ -485,6 +496,26 @@ function based<T extends object>(input: T, base: string | undefined): T & { base
   return base === undefined ? input : { ...input, base }
 }
 
+/**
+ * On an OverWatch Server, `next` with the View this page shows instead of the stored last one: that is
+ * the device's, so another tab of it may have moved it, and this wall must not jump. The page's own
+ * move (`asked`) wins. The stored one counts at the first load, after a mode switch, and once the
+ * shown View is gone. The desktop app has one window, so there `next` is always right as it is.
+ */
+export function keepShownView(
+  current: AppState['settings'] | null,
+  next: AppState,
+  asked?: string | null,
+): AppState {
+  if (next.personalViewIds === undefined || current?.mode !== next.settings.mode) return next
+  // What is shown for a missing or dangling id is the first View (VIEW-6).
+  const shown = (current.views.find((view) => view.id === current.lastViewId) ?? current.views[0])
+    ?.id
+  const lastViewId = asked === undefined ? shown : asked
+  if (!next.settings.views.some((view) => view.id === lastViewId)) return next
+  return { ...next, settings: { ...next.settings, lastViewId: lastViewId ?? null } }
+}
+
 /** The slice of the store that comes straight from main. Keeps `load` and `fold` in step. */
 function fromAppState(
   state: AppState,
@@ -498,6 +529,7 @@ function fromAppState(
   | 'connection'
   | 'cameras'
   | 'revisions'
+  | 'personalViewIds'
 > {
   return {
     version: state.version,
@@ -508,6 +540,7 @@ function fromAppState(
     connection: state.connection,
     cameras: state.cameras,
     revisions: state.revisions,
+    personalViewIds: state.personalViewIds,
   }
 }
 

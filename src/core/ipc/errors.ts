@@ -3,10 +3,10 @@
 // string with main's stack glued on, which is useless to the UI and the easiest way to leak a path
 // or a query (CON-2, NFR-9).
 //
-// There are seven error families in main — `ProtectApiError` (P1.3), `AccessApiError` (P1.4),
+// There are eight error families in main — `ProtectApiError` (P1.3), `AccessApiError` (P1.4),
 // `PinRequiredError`/`PinMismatchError` (P1.2), `ConsoleEndpointError` (CON-1), `SecretsError`
-// (CON-2), `AppModeError` (MODE-4) and `RtspStreamError` (RTSP-1/2) — and one union in the
-// contract. Mapping them in one place is what keeps the renderer branching on `kind` instead of
+// (CON-2), `AppModeError` (MODE-4), `RtspStreamError` (RTSP-1/2) and `ViewChangeError` (VIEW-3) —
+// and one union in the contract. Mapping them in one place is what keeps the renderer branching on `kind` instead of
 // re-reading HTTP statuses, and what keeps the three pin states apart: `pin-required` runs the
 // CON-3 accept dialog, `pin-mismatch` blocks until an explicit re-pin, and everything else is a
 // plain connection problem.
@@ -18,6 +18,7 @@
 import { type IpcError, type IpcErrorKind } from '@shared/ipc'
 import { AccessApiError, type AccessErrorKind } from '../access/client'
 import { AppModeError } from '../appMode'
+import { ViewChangeError } from '../config/viewChangeError'
 import { ConsoleEndpointError } from '../console/endpoints'
 import { pinFailure } from '../net/errorCause'
 import { ProtectApiError, type ProtectErrorKind } from '../protect/errors'
@@ -122,6 +123,9 @@ export function toIpcError(err: unknown, fallback: { endpoint?: string | null } 
   if (err instanceof AppModeError) {
     // MODE-4: a call the current app mode does not make. Nothing to retry until the user switches
     // modes, and the message is a fixed sentence (src/core/appMode.ts).
+    return { kind: err.kind, message: err.message, endpoint: where, retryable: false }
+  }
+  if (err instanceof ViewChangeError) {
     return { kind: err.kind, message: err.message, endpoint: where, retryable: false }
   }
   if (err instanceof RtspStreamError) {

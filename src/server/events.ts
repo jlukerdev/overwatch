@@ -29,8 +29,11 @@ const RESTART = 1012
 export interface EventsHub {
   /** The caller has checked the origin and the session. */
   accept(deviceId: string, req: IncomingMessage, socket: Duplex, head: Buffer): void
-  /** Sends to every page, unless the channel is not for browsers (./policy.ts). */
-  broadcast(channel: string, payload: unknown): void
+  /**
+   * Sends to every page, or to those of one device, unless the channel is not for browsers
+   * (./policy.ts).
+   */
+  broadcast(channel: string, payload: unknown, deviceId?: string): void
   isOnline(deviceId: string): boolean
   /** Makes the device's pages connect again, which is when they check who they are. */
   reconnect(deviceId: string): void
@@ -128,11 +131,13 @@ export function createEventsHub(options: EventsHubOptions): EventsHub {
         for (const message of options.greeting()) send(page, wireStringify(message))
       })
     },
-    broadcast(channel, payload) {
+    broadcast(channel, payload, deviceId) {
       if (pages.size === 0 || !isEventSent(channel)) return
       const message: EventMessage = { channel, payload }
       const text = wireStringify(message)
-      for (const page of pages.keys()) send(page, text)
+      for (const [page, state] of pages) {
+        if (deviceId === undefined || state.deviceId === deviceId) send(page, text)
+      }
     },
     isOnline: (deviceId) => [...pages.values()].some((state) => state.deviceId === deviceId),
     reconnect(deviceId) {

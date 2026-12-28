@@ -46,7 +46,7 @@ describe('the device store', () => {
     const store = await open()
     const { device, token } = await store.add({ name: 'Kitchen iPad', role: 'editor' })
     expect(token).toMatch(/^[\w-]{43}$/)
-    await store.setLastView(device.id, 'protect', 'view-1')
+    await store.changeOwn(device.id, () => ({ lastViews: { protect: 'view-1' } }))
     const text = await readFile(path(), 'utf8')
     expect(text).not.toContain(token)
     if (process.platform !== 'win32') expect((await stat(path())).mode & 0o77).toBe(0)
@@ -59,7 +59,7 @@ describe('the device store', () => {
       lastViews: { protect: 'view-1' },
     })
     expect(again.findByToken(`${token.slice(0, -1)}${token.endsWith('A') ? 'B' : 'A'}`)).toBeNull()
-    expect(again.findByToken(device.tokenHash)).toBeNull()
+    expect(again.findByToken(device.tokenHash ?? '')).toBeNull()
   })
 
   it('keeps every one of many changes made at once', async () => {
@@ -77,8 +77,8 @@ describe('the device store', () => {
     const store = await open()
     const a = (await store.add({ name: 'a', role: 'editor' })).device.id
     await store.add({ name: 'v', role: 'viewer' })
-    await expect(store.revoke(a, gone)).rejects.toThrow(/only Editor/)
-    await expect(store.setRole(a, 'viewer')).rejects.toThrow(/only Editor/)
+    await expect(store.revoke(a, gone)).rejects.toThrow(/only paired Editor/)
+    await expect(store.setRole(a, 'viewer')).rejects.toThrow(/only paired Editor/)
     await store.setRole(a, 'editor')
 
     const b = (await store.add({ name: 'b', role: 'editor' })).device.id
@@ -87,40 +87,108 @@ describe('the device store', () => {
     expect(store.hasEditor()).toBe(true)
   })
 
-  it('forgets a revoked device even when that cannot be saved, and saves it when it can', async () => {
-    const store = await open()
-    const editor = (await store.add({ name: 'e', role: 'editor' })).device.id
-    const { device, token } = await store.add({ name: 'lost', role: 'viewer' })
-    await rm(dataDir, { recursive: true })
-    await writeFile(dataDir, 'in the way')
-    const told = vi.fn()
-    expect(await store.revoke(device.id, told)).toBe(false)
-    expect(told).toHaveBeenCalledTimes(1)
-    expect(store.findByToken(token)).toBeNull()
-    // Again: not "no such device", because it is not finished.
-    expect(await store.revoke(device.id, told)).toBe(false)
-    expect(told).toHaveBeenCalledTimes(1)
+  it.each(['revoke', 'remove'] as const)(
+    '%s counts at once, and is saved when it can be',
+    async (end) => {
+      const store = await open()
+      const editor = (await store.add({ name: 'e', role: 'editor' })).device.id
+      const { device, token } = await store.add({ name: 'lost', role: 'viewer' })
+      await rm(dataDir, { recursive: true })
+      await writeFile(dataDir, 'in the way')
+      const told = vi.fn()
+      expect(await store[end](device.id, told)).toBe(false)
+      expect(told).toHaveBeenCalledTimes(1)
+      expect(store.findByToken(token)).toBeNull()
+      // Again: not "no such device", because it is not finished.
+      expect(await store[end](device.id, told)).toBe(false)
+      expect(told).toHaveBeenCalledTimes(1)
 
-    await rm(dataDir)
-    await vi.waitFor(async () => {
-      expect((await open()).list().map((d) => d.id)).toEqual([editor])
-    })
-    expect(await store.revoke(device.id, told)).toBe(true)
-    await expect(store.revoke('00000000-0000-4000-8000-000000000001', told)).rejects.toThrow(
-      /no longer paired/,
-    )
-  })
+      await rm(dataDir)
+      await vi.waitFor(async () => {
+        const saved = (await open()).list().filter((d) => d.tokenHash !== null)
+        expect(saved.map((d) => d.id)).toEqual([editor])
+      })
+      expect((await open()).list()).toHaveLength(end === 'revoke' ? 2 : 1)
+      expect(await store[end](device.id, told)).toBe(true)
+      await expect(store[end]('00000000-0000-4000-8000-000000000001', told)).rejects.toThrow(
+        /no longer exists/,
+      )
+    },
+  )
 
-  it('tries once more to save a revoke before the server ends', async () => {
+  it('tries once more to save a delete before the server ends', async () => {
     const store = await openDeviceStore({ dataDir, log, now, elapsed, firstRetryMs: 60_000 })
     await store.add({ name: 'e', role: 'editor' })
     const { device } = await store.add({ name: 'lost', role: 'viewer' })
     await rm(dataDir, { recursive: true })
     await writeFile(dataDir, 'in the way')
-    expect(await store.revoke(device.id, gone)).toBe(false)
+    expect(await store.remove(device.id, gone)).toBe(false)
     await rm(dataDir)
     await store.close()
     expect((await open()).list().map((d) => d.name)).toEqual(['e'])
+  })
+
+  it('loads a file from before personal Views, and refuses a stranger to it', async () => {
+    const store = await open()
+    const { device, token } = await store.add({ name: 'old', role: 'editor' })
+    const { id, name, role, tokenHash, pairedAt, lastSeenAt } = device
+    const old = { id, name, role, tokenHash, pairedAt, lastSeenAt, lastViews: { rtsp: 'v' } }
+    await writeFile(path(), JSON.stringify({ version: 1, devices: [old] }))
+    expect((await open()).findByToken(token)).toEqual({
+      ...old,
+      defaultViews: {},
+      personalViews: {},
+      launchInFocus: false,
+    })
+  })
+
+  it('unpaired keeps the record, and pairing again gives it back with a new token', async () => {
+    const store = await open()
+    const { device, token } = await store.add({ name: 'e', role: 'editor' })
+    const other = await store.add({ name: 'iPad', role: 'editor' })
+    const { id } = other.device
+    await store.changeOwn(id, () => ({ launchInFocus: true, defaultViews: { protect: 'v' } }))
+    await store.revoke(id, gone)
+    // Only paired Editors count, and an unpaired one can still be given another role.
+    await expect(store.revoke(device.id, gone)).rejects.toThrow(/only paired Editor/)
+    await expect(store.remove(device.id, gone)).rejects.toThrow(/only paired Editor/)
+    await expect(store.setRole(device.id, 'viewer')).rejects.toThrow(/only paired Editor/)
+    await expect(store.changeOwn(id, () => ({}))).rejects.toThrow(/no longer paired/)
+    store.touch(id)
+    await store.setRole(id, 'viewer')
+    await store.setRole(id, 'editor')
+    expect((await open()).findByToken(other.token)).toBeNull()
+
+    const swapped = vi.fn(() => {
+      expect(store.findByToken(other.token)).toBeNull()
+    })
+    const again = await store.pairAgain(id, 'New name', swapped)
+    expect(swapped).toHaveBeenCalledTimes(1)
+    expect(again.token).not.toBe(other.token)
+    expect((await open()).findByToken(again.token)).toMatchObject({
+      id,
+      name: 'New name',
+      role: 'editor',
+      launchInFocus: true,
+      defaultViews: { protect: 'v' },
+    })
+    // Also while it is still paired: the old session ends.
+    const third = await store.pairAgain(id, 'New name', swapped)
+    expect(store.findByToken(again.token)).toBeNull()
+    expect(store.findByToken(third.token)?.id).toBe(id)
+    // Paired again, it is a second Editor.
+    expect(await store.remove(device.id, gone)).toBe(true)
+    expect(store.findByToken(token)).toBeNull()
+    await expect(store.pairAgain(device.id, 'x', swapped)).rejects.toThrow(/no longer exists/)
+  })
+
+  it('deletes an unpaired Editor without asking for another', async () => {
+    const store = await open()
+    await store.add({ name: 'e', role: 'editor' })
+    const { id } = (await store.add({ name: 'f', role: 'editor' })).device
+    await store.revoke(id, gone)
+    expect(await store.remove(id, gone)).toBe(true)
+    expect(store.list().map((d) => d.name)).toEqual(['e'])
   })
 
   it('saves lastSeenAt at most every 5 minutes', async () => {
@@ -153,9 +221,9 @@ describe('the device store', () => {
   )
 
   it('does not start over a file it cannot read or that is newer', async () => {
-    await writeFile(path(), '{"version":2,"devices":[]}')
+    await writeFile(path(), '{"version":3,"devices":[]}')
     await expect(open()).rejects.toThrow(/newer/)
-    expect(await readFile(path(), 'utf8')).toBe('{"version":2,"devices":[]}')
+    expect(await readFile(path(), 'utf8')).toBe('{"version":3,"devices":[]}')
     await rm(path())
     await mkdir(path())
     await expect(open()).rejects.toThrow(/could not be read/)
@@ -171,8 +239,25 @@ describe('pairing codes', () => {
     const made = pairing.createCode('viewer')
     expect(PairInputSchema.safeParse({ code: made.code, name: 'x' }).success).toBe(true)
     const code = normalizePairingCode(made.code)
-    expect(await pairing.redeem(code)).toEqual({ ok: true, role: 'viewer' })
+    expect(await pairing.redeem(code)).toEqual({ ok: true, for: { role: 'viewer' } })
     expect(await pairing.redeem(code)).toEqual({ ok: false, locked: false })
+  })
+
+  it('for a known device stop working when it is deleted, and no others do', async () => {
+    const pairing = make()
+    const codes = [
+      pairing.createCode('viewer', 'a'),
+      pairing.createCode('viewer', 'b'),
+      pairing.createCode('viewer'),
+    ].map((made) => normalizePairingCode(made.code))
+    pairing.cancelFor('a')
+    const redeemed = []
+    for (const code of codes) redeemed.push(await pairing.redeem(code))
+    expect(redeemed).toEqual([
+      { ok: false, locked: false },
+      { ok: true, for: { deviceId: 'b' } },
+      { ok: true, for: { role: 'viewer' } },
+    ])
   })
 
   it('expire', async () => {
@@ -225,7 +310,7 @@ describe('pairing codes', () => {
     if (process.platform !== 'win32') expect((await stat(file)).mode & 0o77).toBe(0)
     expect((await pairing.redeem(WRONG)).ok).toBe(false)
     const both = await Promise.all([pairing.redeem(code), pairing.redeem(code)])
-    expect(both.filter((r) => r.ok)).toEqual([{ ok: true, role: 'editor' }])
+    expect(both.filter((r) => r.ok)).toEqual([{ ok: true, for: { role: 'editor' } }])
 
     const expired = normalizePairingCode((await writeSetupCode(dataDir, at)).code)
     at += CODE_LIFETIME_MS

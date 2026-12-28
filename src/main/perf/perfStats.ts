@@ -191,7 +191,7 @@ export function buildPerfView(cameraIds: readonly string[]): PerfView {
  * them in the list, the switcher's fallback rules or a stray keyboard shortcut (1–9) could leave
  * another View active, and the run would measure a grid nobody chose. A copy, like
  * {@link withPerfGridQuality}: the stored config is not touched here. That alone would not keep the
- * perf View out of the file — a `setViews` from the renderer would store the list it was shown,
+ * perf View out of the file — a `changeViews` from the renderer would be about the list it was shown,
  * `[perf]`, over the user's Views — so main also refuses every View write while a perf View is set
  * (`viewWritesBlocked` in src/core/ipc/handlers.ts, wired in index.ts). `null` (no View built yet)
  * returns `settings` unchanged.

@@ -10,8 +10,11 @@
 //    to the stored View.
 //  - If the stored View changes while the draft is clean, the draft follows it (`syncDraft`).
 //  - Another device (OverWatch Server) can change or delete the View under unsaved changes. The draft
-//    then stays on screen with a line saying so, and Save is refused (`saveOver`); Discard goes to
+//    then stays on screen with a line saying so, and Save is refused (`saveView`); Discard goes to
 //    what is stored now, or, for a deleted View, to the first one.
+//  - **Two groups** (DEV-3). On a server the list is "Global" and "Personal", each with its own "+",
+//    and "Copy to personal" / "Copy to global" sits under Duplicate. A View-only device gets the
+//    Personal group alone: `views` here is only what this device may change.
 //  - Leaving the View (another View in the list, New View, Close) with unsaved changes asks first,
 //    in the app's own dialog (ui/ConfirmDialog; "Discard changes" / "Keep editing"). The dialog is
 //    asynchronous, so the answer is acted on only if this editor is still the one on screen
@@ -57,9 +60,16 @@
 import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import type { AppState, Camera } from '@shared/ipc'
 import type { View } from '@shared/models'
+import type { ViewScope } from '@shared/viewChanges'
 import { resolveGridQuality } from '@shared/quality'
 import { mergeCells, splitCell } from '@shared/viewLayout'
-import { serverApi } from '../../state/access'
+import {
+  copyTarget,
+  isPersonalView,
+  mayEditScope,
+  mayEditView,
+  serverApi,
+} from '../../state/access'
 import { useAppStore } from '../../state/appStore'
 import {
   forgetFailed,
@@ -73,6 +83,8 @@ import {
   neighbourAfterDelete,
   useDefaultViewId,
   useViews,
+  usePersonalViewIds,
+  viewGroups,
   viewsActions,
   type ViewResult,
 } from '../../state/viewsStore'
@@ -93,6 +105,7 @@ import { setCellQuality } from '../quality/qualityChoice'
 import { CameraPalette } from './CameraPalette'
 import { CellActions } from './CellActions'
 import { CellInspector } from './CellInspector'
+import { ViewGroupSection } from '../viewSwitcher/ViewGroupSection'
 import { viewItemName } from '../viewSwitcher/switcherPrefs'
 import { isTextEntryTarget, keyEventTarget } from '../viewSwitcher/viewShortcut'
 import { StatusLine } from '../../ui/StatusLine'
@@ -140,7 +153,6 @@ import {
   layoutLossNote,
   mergeLossNote,
   nextViewName,
-  saveOver,
   startDraft,
   syncDraft,
   toolbarTitles,
@@ -159,7 +171,12 @@ export interface ViewEditorProps {
 }
 
 export function ViewEditor({ viewId, onOpen, onClose }: ViewEditorProps): JSX.Element {
-  const views = useViews()
+  const allViews = useViews()
+  const personalViewIds = usePersonalViewIds()
+  const views = useMemo(
+    () => allViews.filter((view) => mayEditView(view.id, personalViewIds)),
+    [allViews, personalViewIds],
+  )
   const cameras = useAppStore((s) => s.cameras)
   // A failed Delete, shown by the editor it moved back to (`initialError`).
   const [deleteError, setDeleteError] = useState<string | null>(null)
@@ -194,7 +211,7 @@ export function ViewEditor({ viewId, onOpen, onClose }: ViewEditorProps): JSX.El
    * after the answer if the editor has gone meanwhile (closed, or the user left Live).
    */
   const remove = (id: string): void => {
-    open(neighbourAfterDelete(views, id) ?? id)
+    open(neighbourAfterDelete(views, id, personalViewIds) ?? id)
     // Deleted here, on purpose: its unsaved changes are not to be kept.
     setDirty(false)
     void viewsActions.deleteView(id).then((result) => {
@@ -206,7 +223,7 @@ export function ViewEditor({ viewId, onOpen, onClose }: ViewEditorProps): JSX.El
   }
 
   if (saved === null) {
-    return <NoViewsToEdit views={views} onOpen={open} onClose={onClose} />
+    return <NoViewsToEdit views={allViews} onOpen={open} onClose={onClose} />
   }
   // Keyed by View: switching Views starts a fresh draft, selection and messages.
   return (
@@ -216,6 +233,8 @@ export function ViewEditor({ viewId, onOpen, onClose }: ViewEditorProps): JSX.El
       missing={missing}
       onDirtyChange={setDirty}
       views={views}
+      allViews={allViews}
+      personalViewIds={personalViewIds}
       cameras={cameras}
       initialError={deleteError}
       openGroups={openGroups}
@@ -229,7 +248,7 @@ export function ViewEditor({ viewId, onOpen, onClose }: ViewEditorProps): JSX.El
   )
 }
 
-/** The editor with every View deleted: only New View and Close make sense. */
+/** The editor with no View left to change: only New View and Close make sense. */
 function NoViewsToEdit({
   views,
   onOpen,
@@ -243,12 +262,15 @@ function NoViewsToEdit({
   // Guards against a double click making two Views; on success this unmounts (there is a View).
   const [pending, setPending] = useState(false)
   const busy = useRef(false)
+  // DEV-3: a View-only device has only its own Views here.
+  const scope: ViewScope = mayEditScope('global') ? 'global' : 'personal'
   const create = (): void => {
     if (busy.current) return
     busy.current = true
     setPending(true)
     setError(null)
-    void viewsActions.createView(nextViewName(views)).then((result) => {
+    const making = viewsActions.createView(nextViewName(views), undefined, undefined, scope)
+    void making.then((result) => {
       if (!result.ok) {
         busy.current = false
         setPending(false)
@@ -267,7 +289,9 @@ function NoViewsToEdit({
         </span>
         <h3 className="emptyState__title">No Views</h3>
         <p className="emptyState__hint">
-          Every View has been deleted. Make a new one to start again, or close the editor.
+          {scope === 'global'
+            ? 'Every View has been deleted. Make a new one to start again, or close the editor.'
+            : 'There are no Views just for this device. Make one, or close the editor.'}
         </p>
         <div className="emptyState__actions">
           <button
@@ -277,7 +301,7 @@ function NoViewsToEdit({
             onClick={create}
           >
             <PlusIcon />
-            New View
+            {scope === 'global' ? 'New View' : 'New personal View'}
           </button>
           <button type="button" className="button button--ghost" onClick={onClose}>
             <XIcon />
@@ -301,7 +325,12 @@ interface DraftEditorProps {
   readonly missing: boolean
   /** Told whether the draft has unsaved changes. Stable. */
   readonly onDirtyChange: (dirty: boolean) => void
+  /** The Views this device may change: the editor's list. */
   readonly views: readonly View[]
+  /** Every View: what a new name must differ from, and what positions count in. */
+  readonly allViews: readonly View[]
+  /** DEV-3; absent on the desktop. */
+  readonly personalViewIds: readonly string[] | undefined
   readonly cameras: readonly Camera[]
   /** An error to open with (a failed Delete of this View). */
   readonly initialError: string | null
@@ -326,6 +355,8 @@ function DraftEditor({
   missing,
   onDirtyChange,
   views,
+  allViews,
+  personalViewIds,
   cameras,
   initialError,
   openGroups,
@@ -400,6 +431,7 @@ function DraftEditor({
   const launchFullScreen = useAppStore((s) => s.settings?.ui.launchFullScreen ?? false)
   const setLaunchFullScreen = useAppStore((s) => s.setLaunchFullScreen)
   const launchFullScreenId = useId()
+  const browser = serverApi() !== null
   // QUAL-1's defaults, for the inspector's "View default (X)". `undefined` before settings load.
   const streams = useAppStore((s) => s.settings?.streams)
 
@@ -552,6 +584,13 @@ function DraftEditor({
     if (next.settings.lastViewId !== null) onOpen(next.settings.lastViewId)
   }
 
+  // Said before Save is tried, while there is no other line to show, and again when it is.
+  const elsewhere = missing
+    ? VIEW_DELETED_ELSEWHERE
+    : synced.base !== saved && !pending
+      ? VIEW_CHANGED_ELSEWHERE
+      : null
+
   const save = (): void => {
     const result = validateDraft(draft)
     if (!result.ok) {
@@ -560,12 +599,11 @@ function DraftEditor({
     }
     // The normalised draft, so the store's answer matches it and the draft follows (`syncDraft`).
     setState({ base: synced.base, draft: result.view })
-    if (missing) {
-      setError(VIEW_DELETED_ELSEWHERE)
+    if (elsewhere !== null) {
+      setError(elsewhere)
       return
     }
-    const saving = viewsActions.updateView(saved.id, saveOver(synced.base, result.view))
-    run(saving, (next) => {
+    run(viewsActions.saveView(synced.base, result.view), (next) => {
       // What was typed while the save was under way is now based on what it stored.
       const stored = next.settings.views.find((view) => view.id === saved.id)
       if (stored !== undefined) setState((now) => syncDraft({ ...now, base: stored }, stored))
@@ -583,7 +621,10 @@ function DraftEditor({
   const remove = (): void => {
     void confirmDialog({
       title: `Delete "${saved.name}"?`,
-      message: 'This cannot be undone.',
+      message:
+        personalViewIds !== undefined && !isPersonalView(saved.id, personalViewIds)
+          ? 'It goes from every device. This cannot be undone.'
+          : 'This cannot be undone.',
       confirmLabel: 'Delete View',
       danger: true,
     }).then((agreed) => {
@@ -636,12 +677,6 @@ function DraftEditor({
     setSelection(next)
   }
 
-  // Said before Save is tried, and only while there is no other line to show.
-  const elsewhere = missing
-    ? VIEW_DELETED_ELSEWHERE
-    : synced.base !== saved && !pending
-      ? VIEW_CHANGED_ELSEWHERE
-      : null
   const remark = note ?? elsewhere
 
   const selectedCount = selectedIndexes.length
@@ -655,100 +690,126 @@ function DraftEditor({
     hasCameras: selectionHasCameras,
   })
 
+  // Only the groups this device may change, as `views`; positions count in the whole list.
+  const groups =
+    viewGroups(allViews, personalViewIds)?.filter((group) => mayEditScope(group.scope)) ?? null
+  const copyTo = copyTarget(saved.id, personalViewIds)
+  const create = (scope: ViewScope): void => {
+    leaveThen(() => {
+      const name = nextViewName(allViews)
+      run(viewsActions.createView(name, undefined, undefined, scope), openNewState)
+    })
+  }
+
+  const row = (view: View, index: number, first: boolean, last: boolean): JSX.Element => (
+    <li key={view.id} className="viewEditor__listRow">
+      <button
+        type="button"
+        className="sideItem viewEditor__listItem"
+        aria-pressed={view.id === saved.id}
+        // VIEW-9: the default View's star is decorative, so its name says it.
+        aria-label={
+          view.id === defaultViewId
+            ? viewItemName(view.id === saved.id && dirty ? `${draft.name} •` : view.name, true)
+            : undefined
+        }
+        title={viewItemName(view.name, view.id === defaultViewId)}
+        onClick={() => {
+          openOther(view.id)
+        }}
+      >
+        <span className="viewEditor__listItemName">
+          {view.id === saved.id && dirty ? `${draft.name} •` : view.name}
+        </span>
+        {view.id === defaultViewId ? <StarIcon className="viewEditor__listItemDefault" /> : null}
+      </button>
+      <button
+        type="button"
+        className="button button--icon button--ghost button--sm"
+        aria-label={`Move ${view.name} up`}
+        title={`Move ${view.name} up`}
+        disabled={first || pending}
+        onClick={() => {
+          run(viewsActions.reorderViews(index, index - 1))
+        }}
+      >
+        <ChevronUpIcon />
+      </button>
+      <button
+        type="button"
+        className="button button--icon button--ghost button--sm"
+        aria-label={`Move ${view.name} down`}
+        title={`Move ${view.name} down`}
+        disabled={last || pending}
+        onClick={() => {
+          run(viewsActions.reorderViews(index, index + 1))
+        }}
+      >
+        <ChevronDownIcon />
+      </button>
+    </li>
+  )
+
   return (
     <section className="viewEditor" aria-label="View editor">
       <nav className="viewEditor__list" aria-label="Views to edit">
         <h3 className="viewEditor__panelTitle viewEditor__listTitle">Views</h3>
-        <ol className="viewEditor__listItems">
-          {views.map((view, index) => (
-            <li key={view.id} className="viewEditor__listRow">
-              <button
-                type="button"
-                className="sideItem viewEditor__listItem"
-                aria-pressed={view.id === saved.id}
-                // VIEW-9: the default View's star is decorative, so its name says it.
-                aria-label={
-                  view.id === defaultViewId
-                    ? viewItemName(
-                        view.id === saved.id && dirty ? `${draft.name} •` : view.name,
-                        true,
-                      )
-                    : undefined
-                }
-                title={viewItemName(view.name, view.id === defaultViewId)}
-                onClick={() => {
-                  openOther(view.id)
-                }}
-              >
-                <span className="viewEditor__listItemName">
-                  {view.id === saved.id && dirty ? `${draft.name} •` : view.name}
-                </span>
-                {view.id === defaultViewId ? (
-                  <StarIcon className="viewEditor__listItemDefault" />
-                ) : null}
-              </button>
-              <button
-                type="button"
-                className="button button--icon button--ghost button--sm"
-                aria-label={`Move ${view.name} up`}
-                title={`Move ${view.name} up`}
-                disabled={index === 0 || pending}
-                onClick={() => {
-                  run(viewsActions.reorderViews(index, index - 1))
-                }}
-              >
-                <ChevronUpIcon />
-              </button>
-              <button
-                type="button"
-                className="button button--icon button--ghost button--sm"
-                aria-label={`Move ${view.name} down`}
-                title={`Move ${view.name} down`}
-                disabled={index === views.length - 1 || pending}
-                onClick={() => {
-                  run(viewsActions.reorderViews(index, index + 1))
-                }}
-              >
-                <ChevronDownIcon />
-              </button>
-            </li>
-          ))}
-        </ol>
+        {groups === null ? (
+          <ol className="viewEditor__listItems">
+            {views.map((view, index) => row(view, index, index === 0, index === views.length - 1))}
+          </ol>
+        ) : (
+          <div className="viewEditor__listItems">
+            {groups.map((group) => (
+              <ViewGroupSection key={group.scope} group={group} busy={pending} onNew={create}>
+                <ol className="viewEditor__groupRows">
+                  {group.views.map((view, index) =>
+                    row(view, group.start + index, index === 0, index === group.views.length - 1),
+                  )}
+                </ol>
+              </ViewGroupSection>
+            ))}
+          </div>
+        )}
         {/* Pinned under the list: the launch setting, making a View, and the two that act on the
             one being edited. */}
         <div className="viewEditor__listFooter">
-          {/* WIN-3: app-wide, written at once; read at the next launch. A browser page has no launch
-              of its own to do it at, so not on a server. */}
-          {serverApi() === null ? (
-            <div
-              className="viewEditor__checkRow"
-              title="Open OverWatch full screen, in focus mode, every time it starts."
-            >
-              <input
-                id={launchFullScreenId}
-                type="checkbox"
-                checked={launchFullScreen}
-                disabled={pending}
-                onChange={(event) => {
-                  run(setLaunchFullScreen(event.target.checked))
-                }}
-              />
-              <label htmlFor={launchFullScreenId}>Launch in full screen</label>
-            </div>
-          ) : null}
-          <button
-            type="button"
-            className="button button--primary"
-            disabled={pending}
-            onClick={() => {
-              leaveThen(() => {
-                run(viewsActions.createView(nextViewName(views)), openNewState)
-              })
-            }}
+          {/* WIN-3: written at once, read at the next launch. App-wide on the desktop; on a server it is
+              this device's, and a page cannot make itself full screen, so there it is focus mode. */}
+          <div
+            className="viewEditor__checkRow"
+            title={
+              browser
+                ? 'Open OverWatch in focus mode every time it starts on this device.'
+                : 'Open OverWatch full screen, in focus mode, every time it starts.'
+            }
           >
-            <PlusIcon />
-            New View
-          </button>
+            <input
+              id={launchFullScreenId}
+              type="checkbox"
+              checked={launchFullScreen}
+              disabled={pending}
+              onChange={(event) => {
+                run(setLaunchFullScreen(event.target.checked))
+              }}
+            />
+            <label htmlFor={launchFullScreenId}>
+              {browser ? 'Launch in focus mode' : 'Launch in full screen'}
+            </label>
+          </div>
+          {groups === null ? (
+            <button
+              type="button"
+              className="button button--primary"
+              disabled={pending}
+              onClick={() => {
+                create('global')
+              }}
+            >
+              <PlusIcon />
+              New View
+            </button>
+          ) : null}
           <p className="viewEditor__listCaption" title={saved.name}>
             This View: <span className="viewEditor__listCaptionName">{saved.name}</span>
           </p>
@@ -778,6 +839,26 @@ function DraftEditor({
               <span className="viewEditor__listFooterLabel">Delete</span>
             </button>
           </div>
+          {copyTo === null ? null : (
+            <button
+              type="button"
+              className="button"
+              disabled={dirty || pending}
+              title={
+                dirty
+                  ? 'Save or discard your changes first'
+                  : copyTo === 'personal'
+                    ? 'Make a copy that only this device shows'
+                    : 'Make a copy that every device shows'
+              }
+              onClick={() => {
+                run(viewsActions.copyView(saved.id, copyTo), openNewState)
+              }}
+            >
+              <CopyIcon />
+              Copy to {copyTo}
+            </button>
+          )}
         </div>
       </nav>
 

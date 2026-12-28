@@ -138,7 +138,8 @@ export interface CellProps {
   readonly cellQuality: Quality | null
   /**
    * What the cell plays in the grid with its override cleared (the picker's "Default (X)").
-   * `null` means no picker at all: a package-channel cell (CAM-4).
+   * `null` means no picker at all: a package-channel cell (CAM-4), or the grid cell of a View this
+   * device may not change (`offeredPicker`).
    */
   readonly inheritedQuality: Quality | null
   /** QUAL-5: while filled, show the fill picker's Save (a pick changed what plays, `canSaveFillQuality`). */

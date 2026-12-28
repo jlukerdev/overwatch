@@ -28,6 +28,7 @@ import {
   CameraSchema,
   ConsoleConfigSchema,
   DoorSchema,
+  ViewSchema,
   type Door,
   type DoorStates,
   type Settings,
@@ -467,13 +468,13 @@ describe('request validation (CLAUDE.md)', () => {
       why: 'a quality that does not exist',
     },
     {
-      channel: IPC.setViews.channel,
-      payload: { views: [testView('v1', { cells: [] })], lastViewId: null, mode: 'protect' },
+      channel: IPC.changeViews.channel,
+      payload: { mode: 'protect', change: addView(testView('v1', { cells: [] })) },
       why: 'a View whose cells do not tile its grid',
     },
     {
-      channel: IPC.setViews.channel,
-      payload: { views: [], lastViewId: null },
+      channel: IPC.changeViews.channel,
+      payload: { change: addView(testView('v1')) },
       why: 'no mode (MODE-4: the mode whose list was edited)',
     },
     {
@@ -692,8 +693,8 @@ function payloadFor(channel: string): unknown {
       return { defaultGridQuality: 'low', defaultFillQuality: 'high' }
     case IPC.ensureStream.channel:
       return { cameraId: 'cam-1', quality: 'low' }
-    case IPC.setViews.channel:
-      return { views: [], lastViewId: null, mode: 'protect' }
+    case IPC.changeViews.channel:
+      return { mode: 'protect', change: addView(testView('v1')) }
     case IPC.setLastView.channel:
       return { viewId: null, mode: 'protect' }
     case IPC.setDefaultView.channel:
@@ -1162,13 +1163,43 @@ function testView(id: string, overrides: Record<string, unknown> = {}): Record<s
   }
 }
 
-describe('setViews / setLastView (P3.1, VIEW-3/4/6)', () => {
-  it('saves the Views through the config store and answers with the new state', async () => {
-    const result = await h.call<AppState>(IPC.setViews, {
-      views: [testView('v1'), testView('v2', { gap: 4 })],
-      lastViewId: 'v2',
-      mode: 'protect',
+const addView = (view: Record<string, unknown>, after: string | null = null) => ({
+  kind: 'add',
+  scope: 'global',
+  view,
+  after,
+})
+
+/** Adds the Views one after the other, and shows `lastViewId`. */
+async function addViews(
+  p: Harness,
+  input: { views: Record<string, unknown>[]; lastViewId: string | null; mode: string },
+): Promise<IpcResult<AppState>> {
+  const { views, lastViewId, mode } = input
+  let result: IpcResult<AppState> | null = null
+  for (const [index, view] of views.entries()) {
+    const isLast = index === views.length - 1
+    result = await p.call<AppState>(IPC.changeViews, {
+      mode,
+      change: addView(view),
+      ...(isLast ? { lastViewId } : {}),
     })
+  }
+  if (result === null) throw new Error('no View to add')
+  return result
+}
+
+describe('changeViews / setLastView (VIEW-3/4/6)', () => {
+  const change = (p: Harness, input: unknown, lastViewId?: string | null) =>
+    p.call<AppState>(IPC.changeViews, { mode: 'protect', change: input, lastViewId })
+  const parsed = (id: string, overrides?: Record<string, unknown>) =>
+    ViewSchema.parse(testView(id, overrides))
+  const names = (p: Harness = h): string[] => p.disk.views.map((v) => v.name)
+
+  it('saves a new View through the config store and answers with the new state', async () => {
+    await change(h, addView(testView('v1')), 'v1')
+    h.config.update.mockClear()
+    const result = await change(h, addView(testView('v2', { gap: 4 })), 'v2')
     expect(h.config.update).toHaveBeenCalledTimes(1)
     expect(h.disk).toMatchObject({
       schemaVersion: CONFIG_SCHEMA_VERSION,
@@ -1177,25 +1208,72 @@ describe('setViews / setLastView (P3.1, VIEW-3/4/6)', () => {
       // The rest of the config goes along untouched.
       console: { host: '192.0.2.10', certFingerprint: FP_A },
     })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
+    if (!result.ok) throw new Error('refused')
     expect(result.value.settings.views.map((v) => v.id)).toEqual(['v1', 'v2'])
     expect(result.value.settings.views[1]?.aspect).toEqual({ w: 16, h: 9 })
     expect(result.value.settings.lastViewId).toBe('v2')
+    // One list and no device: these are the server's.
+    expect(result.value.personalViewIds).toBeUndefined()
     // And it is the live config from now on.
     expect(h.services.current.views).toHaveLength(2)
   })
 
-  it('refuses duplicate View ids, naming the second one, and saves nothing', async () => {
-    const result = await h.call(IPC.setViews, {
-      views: [testView('v1'), testView('v1')],
+  it('applies a change to the list as stored when it is written, so two at once both stay', async () => {
+    await addViews(h, {
+      views: [testView('v1'), testView('v2'), testView('v3')],
+      lastViewId: 'v3',
+      mode: 'protect',
+    })
+    const update = (id: string, name: string) => ({
+      kind: 'update',
+      base: parsed(id),
+      view: testView(id, { name }),
+    })
+    const results = await Promise.all([
+      change(h, update('v1', 'One')),
+      change(h, update('v2', 'Two')),
+      change(h, { kind: 'delete', id: 'v3' }),
+      change(h, update('v1', 'Too late')),
+    ])
+    expect(results.map((r) => r.ok)).toEqual([true, true, true, false])
+    const late = results[3]
+    expect(failure(late)).toMatchObject({
+      kind: 'bad-request',
+      message: 'This View was changed on another device, so it was not saved.',
+    })
+    expect(names()).toEqual(['One', 'Two'])
+    expect(h.services.current.views).toEqual(h.disk.views)
+    // It was the last View, and nothing was said about another.
+    expect(h.disk.lastViewId).toBeNull()
+  })
+
+  it('moves a View, and leaves the last View alone when the call does not name one', async () => {
+    await addViews(h, {
+      views: [testView('v1'), testView('v2')],
       lastViewId: 'v1',
       mode: 'protect',
     })
-    expect(failure(result).kind).toBe('invalid-request')
-    expect(failure(result).message).toContain('views.1.id')
-    expect(failure(result).message).toContain('duplicate View id')
-    expect(h.config.update).not.toHaveBeenCalled()
+    expect((await change(h, { kind: 'move', id: 'v2', before: 'v1' })).ok).toBe(true)
+    expect(h.disk.views.map((v) => v.id)).toEqual(['v2', 'v1'])
+    expect(h.disk.lastViewId).toBe('v1')
+  })
+
+  it('refuses the whole change when lastViewId names no View after it', async () => {
+    await addViews(h, { views: [testView('v1')], lastViewId: 'v1', mode: 'protect' })
+    const added = await change(h, addView(testView('v2')), 'gone')
+    expect(failure(added).kind).toBe('not-found')
+    expect(failure(await change(h, { kind: 'delete', id: 'v1' }, 'v1')).kind).toBe('not-found')
+    expect(h.disk.views.map((v) => v.id)).toEqual(['v1'])
+    expect(h.services.current.views.map((v) => v.id)).toEqual(['v1'])
+  })
+
+  it('refuses an id that is taken, one that is gone, and personal Views', async () => {
+    await addViews(h, { views: [testView('v1')], lastViewId: 'v1', mode: 'protect' })
+    expect(failure(await change(h, addView(testView('v1')))).kind).toBe('bad-request')
+    expect(failure(await change(h, { kind: 'delete', id: 'x' })).kind).toBe('not-found')
+    const personal = { ...addView(testView('v2')), scope: 'personal' }
+    expect(failure(await change(h, personal)).message).toMatch(/personal Views/)
+    expect(h.disk.views).toHaveLength(1)
   })
 
   it('refuses a View whose cells overlap, naming the cell (SPEC §6)', async () => {
@@ -1207,23 +1285,9 @@ describe('setViews / setLastView (P3.1, VIEW-3/4/6)', () => {
         { col: 1, row: 1 },
       ],
     })
-    const result = await h.call(IPC.setViews, {
-      views: [overlapping],
-      lastViewId: null,
-      mode: 'protect',
-    })
+    const result = await change(h, addView(overlapping))
     expect(failure(result).kind).toBe('invalid-request')
-    expect(failure(result).message).toContain('views.0.cells.1')
-    expect(h.config.update).not.toHaveBeenCalled()
-  })
-
-  it('refuses a lastViewId that names none of the Views sent', async () => {
-    const result = await h.call(IPC.setViews, {
-      views: [testView('v1')],
-      lastViewId: 'gone',
-      mode: 'protect',
-    })
-    expect(failure(result).message).toContain('lastViewId')
+    expect(failure(result).message).toContain('change.view.cells.1')
     expect(h.config.update).not.toHaveBeenCalled()
   })
 
@@ -1237,11 +1301,7 @@ describe('setViews / setLastView (P3.1, VIEW-3/4/6)', () => {
           }
         }),
     )
-    const pending = h.call<AppState>(IPC.setViews, {
-      views: [testView('v1')],
-      lastViewId: 'v1',
-      mode: 'protect',
-    })
+    const pending = change(h, addView(testView('v1')), 'v1')
     await Promise.resolve()
     // A certificate accepted (or a host saved) meanwhile replaces `current`.
     h.services.current = { ...h.services.current, console: { ...h.console, host: 'udm.local' } }
@@ -1253,7 +1313,7 @@ describe('setViews / setLastView (P3.1, VIEW-3/4/6)', () => {
   })
 
   it('switches the active View with setLastView, keeping the Views as stored', async () => {
-    await h.call(IPC.setViews, {
+    await addViews(h, {
       views: [testView('v1'), testView('v2')],
       lastViewId: 'v1',
       mode: 'protect',
@@ -1281,7 +1341,7 @@ describe('setViews / setLastView (P3.1, VIEW-3/4/6)', () => {
 
 describe('setDefaultView (VIEW-9)', () => {
   async function twoViews(p: Harness = h): Promise<void> {
-    await p.call(IPC.setViews, {
+    await addViews(p, {
       views: [testView('v1'), testView('v2')],
       lastViewId: 'v1',
       mode: 'protect',
@@ -1327,14 +1387,13 @@ describe('setDefaultView (VIEW-9)', () => {
     expect(h.config.update).not.toHaveBeenCalled()
   })
 
-  it('clears the default in the same write when setViews deletes it', async () => {
+  it('clears the default in the same write when changeViews deletes it', async () => {
     await twoViews()
     await h.call(IPC.setDefaultView, { defaultViewId: 'v2', mode: 'protect' })
     h.config.update.mockClear()
-    const result = await h.call<AppState>(IPC.setViews, {
-      views: [testView('v1')],
-      lastViewId: 'v1',
+    const result = await h.call<AppState>(IPC.changeViews, {
       mode: 'protect',
+      change: { kind: 'delete', id: 'v2' },
     })
     expect(result.ok && result.value.settings.defaultViewId).toBeNull()
     expect(h.config.update).toHaveBeenCalledTimes(1)
@@ -1342,14 +1401,10 @@ describe('setDefaultView (VIEW-9)', () => {
     expect(h.services.current.defaultViewId).toBeNull()
   })
 
-  it('keeps the default through a setViews that still has it', async () => {
+  it('keeps the default when another View changes', async () => {
     await twoViews()
     await h.call(IPC.setDefaultView, { defaultViewId: 'v2', mode: 'protect' })
-    await h.call(IPC.setViews, {
-      views: [testView('v2'), testView('v1')],
-      lastViewId: 'v1',
-      mode: 'protect',
-    })
+    await h.call(IPC.changeViews, { mode: 'protect', change: { kind: 'delete', id: 'v1' } })
     expect(h.disk.defaultViewId).toBe('v2')
     expect(h.services.current.defaultViewId).toBe('v2')
   })
@@ -1386,12 +1441,11 @@ describe('setLaunchFullScreen (WIN-3)', () => {
 describe('viewWritesBlocked (P3.2 perf harness)', () => {
   // While the perf View is shown the renderer only sees `[perf]`; a write would store it over the
   // user's Views, so both View channels are refused and nothing reaches the config store.
-  it('refuses setViews and setLastView with the reason, writing nothing', async () => {
+  it('refuses changeViews and setLastView with the reason, writing nothing', async () => {
     const p = setup({ viewWritesBlocked: () => 'Views cannot be changed during a perf run.' })
-    const views = await p.call(IPC.setViews, {
-      views: [testView('perf')],
-      lastViewId: 'perf',
+    const views = await p.call(IPC.changeViews, {
       mode: 'protect',
+      change: addView(testView('perf')),
     })
     expect(failure(views)).toMatchObject({
       kind: 'bad-request',
@@ -1408,7 +1462,7 @@ describe('viewWritesBlocked (P3.2 perf harness)', () => {
     const p = setup({ viewWritesBlocked: () => blocked })
     expect((await p.call(IPC.setLastView, { viewId: null, mode: 'protect' })).ok).toBe(false)
     blocked = null
-    const result = await p.call(IPC.setViews, {
+    const result = await addViews(p, {
       views: [testView('v1')],
       lastViewId: 'v1',
       mode: 'protect',
@@ -1425,10 +1479,10 @@ describe('per-mode Views (MODE-4)', () => {
     expect(result.ok).toBe(true)
   }
 
-  it('writes setViews into the active mode`s list and leaves the other one alone', async () => {
-    await h.call(IPC.setViews, { views: [testView('p1')], lastViewId: 'p1', mode: 'protect' })
+  it('writes changeViews into the active mode`s list and leaves the other one alone', async () => {
+    await addViews(h, { views: [testView('p1')], lastViewId: 'p1', mode: 'protect' })
     await switchTo(h, 'rtsp')
-    const result = await h.call<AppState>(IPC.setViews, {
+    const result = await addViews(h, {
       views: [testView('r1'), testView('r2')],
       lastViewId: 'r2',
       mode: 'rtsp',
@@ -1445,9 +1499,9 @@ describe('per-mode Views (MODE-4)', () => {
   })
 
   it('shows the renderer only the active mode`s Views, never the other list', async () => {
-    await h.call(IPC.setViews, { views: [testView('p1')], lastViewId: 'p1', mode: 'protect' })
+    await addViews(h, { views: [testView('p1')], lastViewId: 'p1', mode: 'protect' })
     await switchTo(h, 'rtsp')
-    await h.call(IPC.setViews, { views: [testView('r1')], lastViewId: 'r1', mode: 'rtsp' })
+    await addViews(h, { views: [testView('r1')], lastViewId: 'r1', mode: 'rtsp' })
 
     const rtsp = await h.call<AppState>(IPC.getState)
     if (!rtsp.ok) throw new Error('getState failed')
@@ -1469,14 +1523,14 @@ describe('per-mode Views (MODE-4)', () => {
   })
 
   it('keeps each mode`s list and last View across switches', async () => {
-    await h.call(IPC.setViews, {
+    await addViews(h, {
       views: [testView('p1'), testView('p2')],
       lastViewId: 'p1',
       mode: 'protect',
     })
     await h.call(IPC.setLastView, { viewId: 'p2', mode: 'protect' })
     await switchTo(h, 'rtsp')
-    await h.call(IPC.setViews, {
+    await addViews(h, {
       views: [testView('r1'), testView('r2')],
       lastViewId: 'r1',
       mode: 'rtsp',
@@ -1490,7 +1544,7 @@ describe('per-mode Views (MODE-4)', () => {
   })
 
   it('checks setLastView against the active mode`s list only', async () => {
-    await h.call(IPC.setViews, { views: [testView('p1')], lastViewId: 'p1', mode: 'protect' })
+    await addViews(h, { views: [testView('p1')], lastViewId: 'p1', mode: 'protect' })
     await switchTo(h, 'rtsp')
     h.config.update.mockClear()
     // `p1` exists, but in the Protect list: from RTSP mode it is not a View that can be switched to.
@@ -1509,7 +1563,7 @@ describe('per-mode Views (MODE-4)', () => {
       saved = ConfigSchema.parse(mutate(latest))
       return Promise.resolve(saved)
     })
-    await h.call(IPC.setViews, { views: [testView('r1')], lastViewId: 'r1', mode: 'rtsp' })
+    await addViews(h, { views: [testView('r1')], lastViewId: 'r1', mode: 'rtsp' })
     // Built from `latest` inside the write, so the stream survives next to the new Views.
     expect(saved).toMatchObject({
       rtsp: { streams: [stream], views: [{ id: 'r1' }], lastViewId: 'r1' },
@@ -1517,7 +1571,7 @@ describe('per-mode Views (MODE-4)', () => {
   })
 
   it('refuses a View write whose mode was switched before it was applied, saving nothing', async () => {
-    await h.call(IPC.setViews, { views: [testView('p1')], lastViewId: 'p1', mode: 'protect' })
+    await addViews(h, { views: [testView('p1')], lastViewId: 'p1', mode: 'protect' })
     let release = (): void => undefined
     h.config.update.mockImplementationOnce(
       (mutate: (latest: Config) => Config) =>
@@ -1533,10 +1587,9 @@ describe('per-mode Views (MODE-4)', () => {
           }
         }),
     )
-    const pending = h.call(IPC.setViews, {
-      views: [testView('x1')],
-      lastViewId: 'x1',
+    const pending = h.call(IPC.changeViews, {
       mode: 'protect',
+      change: addView(testView('x1')),
     })
     await Promise.resolve()
     release()
@@ -1556,7 +1609,7 @@ describe('setMode (MODE-1/4)', () => {
       doorLinks: { 'cam-1': 'door-1' },
       console: { ...h.console, accessEnabled: true, connectOnLaunch: true },
     }
-    await h.call(IPC.setViews, { views: [testView('p1')], lastViewId: 'p1', mode: 'protect' })
+    await addViews(h, { views: [testView('p1')], lastViewId: 'p1', mode: 'protect' })
     const before = structuredClone(h.services.current)
     const beforeDisk = structuredClone(h.disk)
     const result = await h.call<AppState>(IPC.setMode, { mode: 'rtsp' })
@@ -1730,15 +1783,14 @@ describe('certificate calls in RTSP mode (MODE-4)', () => {
 })
 
 describe('View writes made against a mode that is no longer stored (MODE-4)', () => {
-  it('refuses a setViews built from the Protect list once the app is in RTSP mode', async () => {
-    await h.call(IPC.setViews, { views: [testView('p1')], lastViewId: 'p1', mode: 'protect' })
+  it('refuses a change made from the Protect list once the app is in RTSP mode', async () => {
+    await addViews(h, { views: [testView('p1')], lastViewId: 'p1', mode: 'protect' })
     await h.call(IPC.setMode, { mode: 'rtsp' })
     h.config.update.mockClear()
     // A late save from the Protect list: Protect camera ids must not become RTSP Views.
-    const result = await h.call(IPC.setViews, {
-      views: [testView('p1'), testView('p2')],
-      lastViewId: 'p2',
+    const result = await h.call(IPC.changeViews, {
       mode: 'protect',
+      change: addView(testView('p2')),
     })
     expect(failure(result)).toMatchObject({ kind: 'bad-request', retryable: false })
     expect(failure(result).message).toContain('mode changed')
@@ -1748,7 +1800,7 @@ describe('View writes made against a mode that is no longer stored (MODE-4)', ()
   })
 
   it('refuses a setLastView picked from the other mode`s list, before any lookup or write', async () => {
-    await h.call(IPC.setViews, { views: [testView('p1')], lastViewId: 'p1', mode: 'protect' })
+    await addViews(h, { views: [testView('p1')], lastViewId: 'p1', mode: 'protect' })
     h.config.update.mockClear()
     const result = await h.call(IPC.setLastView, { viewId: 'p1', mode: 'rtsp' })
     expect(failure(result)).toMatchObject({ kind: 'bad-request', retryable: false })
@@ -1757,7 +1809,7 @@ describe('View writes made against a mode that is no longer stored (MODE-4)', ()
   })
 
   it('refuses a setLastView whose mode was switched while the write waited', async () => {
-    await h.call(IPC.setViews, { views: [testView('p1')], lastViewId: null, mode: 'protect' })
+    await addViews(h, { views: [testView('p1')], lastViewId: null, mode: 'protect' })
     h.config.update.mockImplementationOnce((mutate: (latest: Config) => Config) => {
       // A mode switch was written ahead of this one in the store's queue.
       const latest = ConfigSchema.parse({ ...h.disk, mode: 'rtsp' })
@@ -2607,9 +2659,7 @@ describe('saveRtspStream / deleteRtspStream (RTSP-1/2, F1.0.2-5)', () => {
       rows: 1,
       cells: [{ col: 0, row: 0, cameraIds: [id] }],
     })
-    expect((await h.call(IPC.setViews, { views: [view], lastViewId: 'r1', mode: 'rtsp' })).ok).toBe(
-      true,
-    )
+    expect((await addViews(h, { views: [view], lastViewId: 'r1', mode: 'rtsp' })).ok).toBe(true)
     const viewsBefore = structuredClone(h.disk.rtsp.views)
 
     const result = await remove(id)

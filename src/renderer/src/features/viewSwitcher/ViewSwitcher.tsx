@@ -29,19 +29,28 @@
 // name and tooltip (`viewItemName`). On the rail there is no room for the star: the name and
 // tooltip say it.
 //
+// **Two groups** (DEV-3). On an OverWatch Server the list is in two parts, "Global" and "Personal"
+// (./ViewGroupSection), each with its own "+", and there is no New View button below; the numbers
+// count through both. A device that may not change the View on screen gets "Copy to personal" where
+// Edit View would be: the copy is its own, and opens in the editor.
+//
 // **Focus mode** (./focusMode). The head's other button asks the Live screen to hide the header
 // and this switcher. The screen then passes `hidden`: the component stays mounted and draws
 // nothing, so the `1`–`9` shortcuts keep working without a sidebar to click.
-import { useCallback, useEffect, useRef, useState, type JSX, type Ref } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type JSX, type Ref } from 'react'
 import type { View } from '@shared/models'
-import { canEdit } from '../../state/access'
+import type { ViewScope } from '@shared/viewChanges'
+import { mayEditView } from '../../state/access'
 import {
   selectionNeedsStore,
   useDefaultViewId,
   useLastViewId,
+  usePersonalViewIds,
+  viewGroups,
   viewsActions,
+  type ViewResult,
 } from '../../state/viewsStore'
-import { ExpandIcon, PencilIcon, PlusIcon, SidebarIcon, StarIcon } from '../../ui/icons'
+import { CopyIcon, ExpandIcon, PencilIcon, PlusIcon, SidebarIcon, StarIcon } from '../../ui/icons'
 import { StatusLine } from '../../ui/StatusLine'
 import { nextViewName } from '../viewEditor/viewEditorHelpers'
 import {
@@ -52,6 +61,7 @@ import {
   viewShortcutKey,
   writeSwitcherCollapsed,
 } from './switcherPrefs'
+import { ViewGroupSection } from './ViewGroupSection'
 import { keyEventTarget, viewShortcutIndex } from './viewShortcut'
 
 export interface ViewSwitcherProps {
@@ -84,6 +94,8 @@ export function ViewSwitcher({
   // is marked still comes from `activeViewId`.
   const lastViewId = useLastViewId()
   const defaultViewId = useDefaultViewId()
+  const personalViewIds = usePersonalViewIds()
+  const groups = viewGroups(views, personalViewIds)
 
   const select = useCallback(
     (id: string): void => {
@@ -112,6 +124,57 @@ export function ViewSwitcher({
     setCollapsed(next)
     writeSwitcherCollapsed(switcherStorage(), next)
   }
+
+  /** Makes a View (new, or a copy) and opens the editor on it. */
+  const make = (action: ViewResult): void => {
+    setCreating(true)
+    void action.then((result) => {
+      setCreating(false)
+      if (!result.ok) {
+        setError(result.error.message)
+        return
+      }
+      setError(null)
+      // The new View is made the active one, so lastViewId is its id.
+      const id = result.value.settings.lastViewId
+      if (id !== null) onEditView(id)
+    })
+  }
+  const create = (scope: ViewScope): void => {
+    make(viewsActions.createView(nextViewName(views), undefined, undefined, scope))
+  }
+
+  const item = (view: View, index: number): JSX.Element => {
+    const key = viewShortcutKey(index)
+    const isDefault = view.id === defaultViewId
+    const name = viewItemName(view.name, isDefault)
+    return (
+      <button
+        key={view.id}
+        type="button"
+        className="sideItem viewSwitcher__item"
+        data-view-id={view.id}
+        aria-pressed={view.id === activeViewId}
+        aria-keyshortcuts={key ?? undefined}
+        // Collapsed, the name is not drawn, so it is the label; expanded, it is the content,
+        // unless the View is the default, whose star is decorative (VIEW-9).
+        aria-label={collapsed || isDefault ? name : undefined}
+        title={viewItemTitle(name, index)}
+        onClick={() => {
+          select(view.id)
+        }}
+      >
+        <span className="viewSwitcher__key" aria-hidden="true">
+          {key ?? (collapsed ? '•' : '')}
+        </span>
+        {collapsed ? null : <span className="viewSwitcher__name">{view.name}</span>}
+        {collapsed || !isDefault ? null : <StarIcon className="viewSwitcher__default" />}
+      </button>
+    )
+  }
+
+  const copyLabel = 'Copy to personal'
+  const editable = activeViewId === null || mayEditView(activeViewId, personalViewIds)
   const toggleLabel = collapsed ? 'Expand the View list' : 'Collapse the View list'
 
   return (
@@ -144,35 +207,28 @@ export function ViewSwitcher({
         </button>
       </div>
       <div className="viewSwitcher__list">
-        {views.length === 0 && !collapsed ? <p className="viewSwitcher__empty">No Views</p> : null}
-        {views.map((view, index) => {
-          const key = viewShortcutKey(index)
-          const isDefault = view.id === defaultViewId
-          const name = viewItemName(view.name, isDefault)
-          return (
-            <button
-              key={view.id}
-              type="button"
-              className="sideItem viewSwitcher__item"
-              data-view-id={view.id}
-              aria-pressed={view.id === activeViewId}
-              aria-keyshortcuts={key ?? undefined}
-              // Collapsed, the name is not drawn, so it is the label; expanded, it is the content,
-              // unless the View is the default, whose star is decorative (VIEW-9).
-              aria-label={collapsed || isDefault ? name : undefined}
-              title={viewItemTitle(name, index)}
-              onClick={() => {
-                select(view.id)
-              }}
-            >
-              <span className="viewSwitcher__key" aria-hidden="true">
-                {key ?? (collapsed ? '•' : '')}
-              </span>
-              {collapsed ? null : <span className="viewSwitcher__name">{view.name}</span>}
-              {collapsed || !isDefault ? null : <StarIcon className="viewSwitcher__default" />}
-            </button>
-          )
-        })}
+        {groups === null ? (
+          <>
+            {views.length === 0 && !collapsed ? (
+              <p className="viewSwitcher__empty">No Views</p>
+            ) : null}
+            {views.map(item)}
+          </>
+        ) : (
+          groups.map((group, position) => {
+            const items = group.views.map((view, index) => item(view, group.start + index))
+            return collapsed ? (
+              <Fragment key={group.scope}>
+                {position > 0 ? <hr className="viewSwitcher__divider" /> : null}
+                {items}
+              </Fragment>
+            ) : (
+              <ViewGroupSection key={group.scope} group={group} busy={creating} onNew={create}>
+                {items}
+              </ViewGroupSection>
+            )
+          })
+        )}
       </div>
       {error === null ? null : (
         <p className="viewSwitcher__error" role="alert" title={collapsed ? error : undefined}>
@@ -186,9 +242,8 @@ export function ViewSwitcher({
           )}
         </p>
       )}
-      {/* DEV-2: a View-only device cannot change Views. */}
-      {canEdit() ? (
-        <div className="viewSwitcher__actions">
+      <div className="viewSwitcher__actions">
+        {groups === null ? (
           <button
             type="button"
             className={collapsed ? 'button button--primary button--icon' : 'button button--primary'}
@@ -196,23 +251,14 @@ export function ViewSwitcher({
             aria-label={collapsed ? 'New View' : undefined}
             title={collapsed ? 'New View' : undefined}
             onClick={() => {
-              setCreating(true)
-              void viewsActions.createView(nextViewName(views)).then((result) => {
-                setCreating(false)
-                if (!result.ok) {
-                  setError(result.error.message)
-                  return
-                }
-                setError(null)
-                // createView makes the new View active, so lastViewId is its id.
-                const id = result.value.settings.lastViewId
-                if (id !== null) onEditView(id)
-              })
+              create('global')
             }}
           >
             <PlusIcon />
             {collapsed ? null : 'New View'}
           </button>
+        ) : null}
+        {editable ? (
           <button
             type="button"
             className={collapsed ? 'button button--icon' : 'button'}
@@ -226,8 +272,22 @@ export function ViewSwitcher({
             <PencilIcon />
             {collapsed ? null : 'Edit View'}
           </button>
-        </div>
-      ) : null}
+        ) : (
+          <button
+            type="button"
+            className={collapsed ? 'button button--icon' : 'button'}
+            disabled={creating}
+            aria-label={collapsed ? copyLabel : undefined}
+            title="Make a copy that only this device shows, and that you can change"
+            onClick={() => {
+              make(viewsActions.copyView(activeViewId, 'personal'))
+            }}
+          >
+            <CopyIcon />
+            {collapsed ? null : copyLabel}
+          </button>
+        )}
+      </div>
     </nav>
   )
 }

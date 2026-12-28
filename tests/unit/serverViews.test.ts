@@ -226,7 +226,7 @@ describe('Views', () => {
 it('tells every page of a global change, and only its own of a personal one', async () => {
   const pages = [editor, viewer, viewer].map((who) => h.open(API_PATHS.events, who.cookie))
   await vi.waitFor(() => {
-    for (const page of pages) expect(page.received).toHaveLength(4)
+    for (const page of pages) expect(page.received).toHaveLength(5)
   })
   const told = (): number[] =>
     pages.map(

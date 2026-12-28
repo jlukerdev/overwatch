@@ -30,6 +30,7 @@ import {
 } from '../../src/renderer/src/features/doors/doorActions'
 
 const DOOR = 'Front Door'
+const failed = (message: string) => ({ kind: 'server', message }) as const
 
 const result = (overrides: Partial<DoorActionResult> = {}): DoorActionResult => ({
   doorId: 'd-front',
@@ -175,21 +176,25 @@ describe('the outcome toasts', () => {
   })
 
   it('names the door and carries the reason on a failure', () => {
-    expect(doorActionFailureToast('unlock', DOOR, null, ' The console refused it. ')).toEqual({
+    expect(
+      doorActionFailureToast('unlock', DOOR, null, failed(' The console refused it. ')),
+    ).toEqual({
       tone: 'error',
       message: "Couldn't unlock Front Door. The console refused it.",
     })
-    expect(doorActionFailureToast('lock', DOOR, null, '').message).toBe("Couldn't lock Front Door.")
-    expect(doorActionFailureToast('keep_unlock', DOOR, null, '').message).toBe(
+    expect(doorActionFailureToast('lock', DOOR, null, failed('')).message).toBe(
+      "Couldn't lock Front Door.",
+    )
+    expect(doorActionFailureToast('keep_unlock', DOOR, null, failed('')).message).toBe(
       "Couldn't keep Front Door unlocked.",
     )
-    expect(doorActionFailureToast('keep_lock', DOOR, null, '').message).toBe(
+    expect(doorActionFailureToast('keep_lock', DOOR, null, failed('')).message).toBe(
       "Couldn't keep Front Door locked.",
     )
-    expect(doorActionFailureToast('custom', DOOR, 15, '').message).toBe(
+    expect(doorActionFailureToast('custom', DOOR, 15, failed('')).message).toBe(
       "Couldn't unlock Front Door for 15 minutes.",
     )
-    expect(doorActionFailureToast('reset', DOOR, null, '').message).toBe(
+    expect(doorActionFailureToast('reset', DOOR, null, failed('')).message).toBe(
       "Couldn't put Front Door back to normal.",
     )
   })
@@ -283,10 +288,29 @@ describe('lockdown and evacuation', () => {
     expect(emergencyResultToast('evacuation', false, { outcome: 'unknown' }).message).toMatch(
       /Evacuation may have ended — check the banner/,
     )
-    expect(emergencyFailureToast('lockdown', true, 'Refused.')).toEqual({
+    expect(emergencyFailureToast('lockdown', true, failed('Refused.'))).toEqual({
       tone: 'error',
       message: "Couldn't start lockdown. Refused.",
     })
-    expect(emergencyFailureToast('evacuation', false, '').message).toBe("Couldn't end evacuation.")
+    expect(emergencyFailureToast('evacuation', false, failed('')).message).toBe(
+      "Couldn't end evacuation.",
+    )
+  })
+})
+
+describe('a lost answer from the server (DEV-5)', () => {
+  const lost = { kind: 'outcome-unknown', message: 'Not shown.' } as const
+
+  it('is a warning in the same words, not a failure', () => {
+    expect(doorActionFailureToast('unlock', 'Front Door', null, lost)).toEqual({
+      tone: 'warning',
+      message:
+        'No answer from OverWatch. Front Door may have unlocked — check before trying again.',
+    })
+    expect(emergencyFailureToast('evacuation', false, lost)).toEqual({
+      tone: 'warning',
+      message:
+        'No answer from OverWatch. Evacuation may have ended — check the banner before trying again.',
+    })
   })
 })

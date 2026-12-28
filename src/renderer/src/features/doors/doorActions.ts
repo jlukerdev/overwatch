@@ -17,6 +17,7 @@ import {
   type DoorEmergency,
   type DoorEmergencyInput,
   type DoorEmergencyResult,
+  type IpcError,
 } from '@shared/ipc'
 import type { ConfirmOptions } from '../../ui/ConfirmDialog'
 import type { ToastInput } from '../../state/toastStore'
@@ -179,16 +180,22 @@ export function doorActionConfirm(
   return { title: `${words.command}?`, message: words.explain, confirmLabel: words.confirm }
 }
 
+/** `from`: who did not answer. A browser may lose the server itself (`outcome-unknown`). */
+type NoAnswerFrom = 'Access' | 'OverWatch'
+
+function doorUnknownToast(words: ActionWords, doorName: string, from: NoAnswerFrom): ToastInput {
+  return {
+    tone: 'warning',
+    message: `No answer from ${from}. ${doorName} may ${words.maybe} — check before trying again.`,
+  }
+}
+
 /** The toast for an action main answered: done, or sent with no answer (`unknown`). */
 export function doorActionResultToast(result: DoorActionResult): ToastInput {
   const words = actionWords(result.action, result.doorName, result.minutes)
-  if (result.outcome === 'unknown') {
-    return {
-      tone: 'warning',
-      message: `No answer from Access. ${result.doorName} may ${words.maybe} — check before trying again.`,
-    }
-  }
-  return { tone: 'success', message: words.done }
+  return result.outcome === 'unknown'
+    ? doorUnknownToast(words, result.doorName, 'Access')
+    : { tone: 'success', message: words.done }
 }
 
 /** `head`, then the reason when there is one. */
@@ -197,22 +204,28 @@ function withReason(head: string, reason: string): string {
   return trimmed === '' ? head : `${head} ${trimmed}`
 }
 
+type FailedSend = Pick<IpcError, 'kind' | 'message'>
+
 /**
- * The toast for an action that failed or was refused. There is no result to read the door's name
- * from, so it is the name on the card the user pressed.
+ * The toast for an action that failed or was refused, or whose answer was lost. There is no result
+ * to read the door's name from, so it is the name on the card the user pressed.
  */
 export function doorActionFailureToast(
   action: DoorAction,
   doorName: string,
   minutes: number | null,
-  reason: string,
+  error: FailedSend,
 ): ToastInput {
   const words = actionWords(action, doorName, minutes)
-  return { tone: 'error', message: withReason(`Couldn't ${words.attempt}.`, reason) }
+  if (error.kind === 'outcome-unknown') return doorUnknownToast(words, doorName, 'OverWatch')
+  return { tone: 'error', message: withReason(`Couldn't ${words.attempt}.`, error.message) }
 }
 
-/** The reason when the bridge itself failed (not an `IpcResult`), as the cell's unlock words it. */
-export const SEND_FAILED_REASON = 'The app could not send the request.'
+/** When the bridge itself failed (not an `IpcResult`), as the cell's unlock words it. */
+export const SEND_FAILED: FailedSend = {
+  kind: 'internal',
+  message: 'The app could not send the request.',
+}
 
 // -------------------------------------------------------------------------------------------------
 // Every door: lockdown and evacuation
@@ -302,20 +315,21 @@ export function emergencyConfirm(mode: EmergencyMode, on: boolean): ConfirmOptio
   return { title: `${command}?`, message, confirmLabel: command, danger: on }
 }
 
+function emergencyUnknownToast(mode: EmergencyMode, on: boolean, from: NoAnswerFrom): ToastInput {
+  return {
+    tone: 'warning',
+    message: `No answer from ${from}. ${MODE_NAMES[mode]} may have ${on ? 'started' : 'ended'} — check the banner before trying again.`,
+  }
+}
+
 /** The toast for an emergency change main answered. `mode` and `on` are what was asked. */
 export function emergencyResultToast(
   mode: EmergencyMode,
   on: boolean,
   result: Pick<DoorEmergencyResult, 'outcome'>,
 ): ToastInput {
-  const name = MODE_NAMES[mode]
-  if (result.outcome === 'unknown') {
-    return {
-      tone: 'warning',
-      message: `No answer from Access. ${name} may have ${on ? 'started' : 'ended'} — check the banner before trying again.`,
-    }
-  }
-  if (!on) return { tone: 'success', message: `${name} ended.` }
+  if (result.outcome === 'unknown') return emergencyUnknownToast(mode, on, 'Access')
+  if (!on) return { tone: 'success', message: `${MODE_NAMES[mode]} ended.` }
   return {
     tone: 'success',
     message:
@@ -325,14 +339,15 @@ export function emergencyResultToast(
   }
 }
 
-/** The toast for an emergency change that failed or was refused. */
+/** The toast for an emergency change that failed or was refused, or whose answer was lost. */
 export function emergencyFailureToast(
   mode: EmergencyMode,
   on: boolean,
-  reason: string,
+  error: FailedSend,
 ): ToastInput {
+  if (error.kind === 'outcome-unknown') return emergencyUnknownToast(mode, on, 'OverWatch')
   return {
     tone: 'error',
-    message: withReason(`Couldn't ${emergencyCommand(mode, on).toLowerCase()}.`, reason),
+    message: withReason(`Couldn't ${emergencyCommand(mode, on).toLowerCase()}.`, error.message),
   }
 }

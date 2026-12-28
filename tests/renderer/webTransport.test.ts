@@ -2,7 +2,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBridge } from '@shared/bridge'
 import { IPC, IPC_EVENTS, ipcFail, ipcOk } from '@shared/ipc'
-import { API_PATHS, HEARTBEAT_CHANNEL, SESSION_ENDED_CLOSE, type SessionInfo } from '@shared/server'
+import {
+  API_PATHS,
+  HEARTBEAT_CHANNEL,
+  HELLO_CHANNEL,
+  SESSION_ENDED_CLOSE,
+  type SessionInfo,
+} from '@shared/server'
 import { wireStringify } from '@shared/wire'
 import type { SocketLike } from '../../src/web/eventSocket'
 import { createFullScreen } from '../../src/web/fullScreen'
@@ -53,6 +59,7 @@ function setup(options: { now?: SessionInfo; call?: () => unknown } = {}) {
     setTimer: () => 1,
     clearTimer: () => undefined,
     now: () => 0,
+    newId: () => '3f1c6a52-8a0e-4c1b-9d55-0c5b8f4a1e09',
     onSteady: () => undefined,
     fullScreen: {
       state: () => ({ fullScreen }),
@@ -101,10 +108,10 @@ describe('createWebTransport', () => {
     const t = setup({ call: () => ipcOk([]) })
     const api = createBridge(t.transport, '1.0.0')
     expect(await api.listCameras()).toEqual(ipcOk([]))
-    expect(t.post).toHaveBeenCalledWith(API_PATHS.call, {
-      channel: IPC.listCameras.channel,
-      payload: undefined,
-    })
+    expect(t.post.mock.calls[0]?.slice(0, 2)).toEqual([
+      API_PATHS.call,
+      { channel: IPC.listCameras.channel, payload: undefined },
+    ])
   })
 
   it('answers an unreachable server with a plain sentence, no channel name', async () => {
@@ -150,6 +157,27 @@ describe('createWebTransport', () => {
     off()
     push(wireStringify({ channel: 'vp:event/x', payload: 3 }))
     expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  it('names the connection of the hello in door calls, and keeps the hello to itself', async () => {
+    const t = setup()
+    const hello = vi.fn()
+    t.transport.subscribe(HELLO_CHANNEL, hello)
+    const api = createBridge(t.transport, '1.0.0')
+    t.transport.start()
+    t.sockets[0]?.onopen?.()
+    expect((await api.unlockDoor({ cameraRef: 'cam1' })).ok).toBe(false)
+    expect(t.post).not.toHaveBeenCalled()
+    t.sockets[0]?.onmessage?.({
+      data: wireStringify({ channel: HELLO_CHANNEL, payload: { connection: OWN } }),
+    })
+    await api.unlockDoor({ cameraRef: 'cam1' })
+    expect(t.post.mock.calls[0]?.[1]).toMatchObject({ connection: OWN })
+    t.post.mockClear()
+    t.transport.wake(true)
+    await api.unlockDoor({ cameraRef: 'cam1' })
+    expect(t.post).not.toHaveBeenCalled()
+    expect(hello).not.toHaveBeenCalled()
   })
 
   it('emits recover after a reopen only', async () => {

@@ -93,12 +93,16 @@ export interface UnlockAttempt {
   readonly errorKind: IpcErrorKind | null
   /** The `IpcError` message on failure or unknown (already safe: no token), `null` on success. */
   readonly message: string | null
+  /** The paired device that asked, on an OverWatch Server; `null` (the default) on the desktop. */
+  readonly deviceId?: string | null
+  /** Its name at that moment: it can be renamed or deleted later. */
+  readonly deviceName?: string | null
 }
 
 /**
  * One line of `unlock.log`. The keys are always all present and always in this order:
  * `time, action, cameraRef, cameraName, doorId, doorName, minutes, lockdown, evacuation, result,
- * errorKind, message`. The keys a pre-P5.6 line had (`time, cameraRef, cameraName, doorId, result,
+ * errorKind, message, deviceId, deviceName`. The keys a pre-P5.6 line had (`time, cameraRef, cameraName, doorId, result,
  * errorKind, message`) keep their meaning and their order relative to each other; such a line has
  * no `action` and is an `unlock` from a cell.
  */
@@ -154,6 +158,8 @@ export function formatUnlockLogLine(entry: UnlockLogEntry): string {
     result: entry.result,
     errorKind: entry.errorKind,
     message: entry.message,
+    deviceId: entry.deviceId ?? null,
+    deviceName: entry.deviceName ?? null,
   }
   // JSON.stringify escapes any newline inside a value, so one entry is always one line.
   return `${JSON.stringify(line)}\n`

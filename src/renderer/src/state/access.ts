@@ -2,7 +2,7 @@
 // browser on an OverWatch Server it depends on the role the device was paired with. The server
 // enforces the roles; this only keeps the screens from offering what it would refuse.
 //
-// Doors come to the server in F2.0.0-5; until then `doorsAvailable` hides them there.
+// Every device has every door control, whatever its role (DEV-5).
 //
 // Plain functions, not hooks: a page whose role changes is loaded again (src/web/transport.ts).
 import type { ViewProtectServerApi } from '@shared/server'
@@ -18,11 +18,6 @@ export function serverApi(): ViewProtectServerApi | null {
 export function canEdit(): boolean {
   const server = serverApi()
   return server === null || server.role === 'editor'
-}
-
-/** Whether this host has door controls at all: the Doors screen, the cells' unlock, the watching. */
-export function doorsAvailable(): boolean {
-  return serverApi() === null
 }
 
 /** DEV-3: `personalViewIds` is `AppState`'s; absent in the desktop app, where no View is personal. */

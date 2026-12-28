@@ -45,7 +45,7 @@
 import { useEffect, useId, useState, type JSX, type ReactNode } from 'react'
 import type { ViewProtectServerApi } from '@shared/server'
 import type { AccessProbe, IpcError, IpcSecretKey, ProtectProbe, Settings } from '@shared/ipc'
-import { canEdit, doorsAvailable, serverApi } from '../../state/access'
+import { canEdit, serverApi } from '../../state/access'
 import { useAppStore } from '../../state/appStore'
 import { AlertIcon, CameraIcon, CheckIcon, PlugIcon, PulseIcon, TrashIcon } from '../../ui/icons'
 import { CertificateCard } from './CertificateCard'
@@ -390,9 +390,6 @@ function ConsoleCard({
         <p className="field__hint">
           While this is off the app never contacts Access; a saved token and door links are kept.
         </p>
-        {doorsAvailable() ? null : (
-          <p className="field__hint">Doors are not available on the server yet.</p>
-        )}
       </div>
 
       {draft.accessEnabled ? (

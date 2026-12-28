@@ -146,6 +146,7 @@ export function createHttpServer(options: HttpServerOptions): HttpServer {
     onAlive: (deviceId) => {
       devices.touch(deviceId)
     },
+    onGone: calls.connectionGone,
     greeting: () => {
       const manager = core.connection()
       const messages: EventMessage[] = []
@@ -323,7 +324,11 @@ export function createHttpServer(options: HttpServerOptions): HttpServer {
     if (device === null) return UNPAIRED
     if (path === API_PATHS.call) {
       return withInput(CallInputSchema, raw, async (input) => {
-        const { result, tell } = await calls.call(device, input)
+        const { result, tell } = await calls.call(
+          device,
+          input,
+          input.connection !== undefined && hub.isLive(input.connection, device.id),
+        )
         stateChanged(tell, device)
         return answer(200, result)
       })

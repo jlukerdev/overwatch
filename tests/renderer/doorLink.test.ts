@@ -153,11 +153,9 @@ describe('accessActive on an OverWatch Server', () => {
     vi.unstubAllGlobals()
   })
 
-  it('is off there, whatever is saved, until the server has doors', () => {
+  it.each(['editor', 'viewer'])('is on for a device with the role %s (DEV-5)', (role) => {
     const settings = SettingsSchema.parse({ console: { host: '', accessEnabled: true } })
-    vi.stubGlobal('window', {})
+    vi.stubGlobal('window', { viewProtectServer: { role } })
     expect(accessActive(settings)).toBe(true)
-    vi.stubGlobal('window', { viewProtectServer: { role: 'editor' } })
-    expect(accessActive(settings)).toBe(false)
   })
 })

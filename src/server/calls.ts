@@ -9,6 +9,9 @@
 //    another device's change would undo it. Each answer carries their fingerprint
 //    (`AppState.revisions`), and a save must name the one it was built from. Views need none of this:
 //    a change to one names what it was made from;
+//  - **the door calls** (DEV-5). Each names the caller's events connection, which must be open: that is
+//    what a door watch is counted under, and it keeps a request that was held up from opening a door
+//    later. A door change also has an id of its own, and is made once however often it arrives;
 //  - a stream's URL, which is a path on this server instead of go2rtc's loopback address.
 //
 // All devices share one router on purpose: it runs mode switches, and stream saves, one at a time,
@@ -24,7 +27,12 @@ import {
   type StreamHandle,
 } from '@shared/ipc'
 import type { AppMode, DoorLinks, View } from '@shared/models'
-import type { CallInput, ImportResult } from '@shared/server'
+import {
+  DOOR_CHANGE_CHANNELS,
+  DOOR_WATCH_CHANNELS,
+  type CallInput,
+  type ImportResult,
+} from '@shared/server'
 import { serverStreamHandle } from '@shared/streams'
 import {
   applyViewChange,
@@ -36,6 +44,7 @@ import { MODE_SWITCHED_MESSAGE } from '../core/appMode'
 import { parseImport, saveImport } from '../core/config/importSettings'
 import { viewsOf } from '../core/config/modeViews'
 import { ViewChangeError } from '../core/config/viewChangeError'
+import type { DoorCaller } from '../core/connection'
 import type { Core } from '../core/core'
 import { toIpcError } from '../core/ipc/errors'
 import { createIpcRouter, requireView, saveViewChange } from '../core/ipc/handlers'
@@ -48,6 +57,12 @@ import { CALL_POLICY, callName, editorsOnly, refuseCall, type CallName } from '.
 export const MAX_PERSONAL_VIEWS = 50
 /** One View as JSON; the largest grid with a camera in every cell is far below it. */
 export const MAX_PERSONAL_VIEW_LENGTH = 100_000
+
+/**
+ * How long the answers to a closed connection's door changes are kept. A browser that sends a request
+ * again after a break gets the real answer then, not "nothing was sent", which invites a second unlock.
+ */
+export const DOOR_ANSWER_KEEP_MS = 60_000
 
 export interface CallsOptions {
   readonly core: Pick<Core, 'services' | 'connection' | 'streams'>
@@ -65,7 +80,10 @@ export interface CallAnswer {
 }
 
 export interface Calls {
-  call(device: DeviceRecord, input: CallInput): Promise<CallAnswer>
+  /** `connected`: `input.connection` is an open events connection of this device, right now. */
+  call(device: DeviceRecord, input: CallInput, connected: boolean): Promise<CallAnswer>
+  /** An events connection has ended: its door watches go with it. */
+  readonly connectionGone: (connection: string) => void
   /** The caller has checked that the device is an Editor. */
   importConfig(device: DeviceRecord, text: string): Promise<CallAnswer>
 }
@@ -83,6 +101,10 @@ const fingerprint = (links: DoorLinks): string =>
 
 const LINKS_CHANGED =
   'The door links were changed on another device, so this was not saved. Try again.'
+const NOT_CONNECTED =
+  'This device lost its connection to OverWatch, so nothing was sent. Try again in a moment.'
+
+const nobody = (result: IpcResult<unknown>): CallAnswer => ({ result, tell: 'nobody' })
 
 export function createCalls(options: CallsOptions): Calls {
   const { core, devices, log } = options
@@ -93,11 +115,53 @@ export function createCalls(options: CallsOptions): Calls {
     appVersion: () => options.appVersion,
   })
 
-  function route(channel: string, payload: unknown): Promise<IpcResult<unknown>> {
+  function route(
+    channel: string,
+    payload: unknown,
+    caller?: DoorCaller,
+  ): Promise<IpcResult<unknown>> {
     const handler = router.get(channel)
     return handler === undefined
       ? Promise.resolve(ipcFail('internal', 'OverWatch does not know this call.'))
-      : handler(payload)
+      : handler(payload, caller)
+  }
+
+  /** Per connection, the door changes it asked for by their `once`. */
+  const doorChanges = new Map<string, Map<string, Promise<CallAnswer>>>()
+
+  /**
+   * Hands over to the core without waiting for anything first, so that a connection found open is
+   * still open then: a watch cannot be left behind by one that has just closed.
+   */
+  function doorCall(
+    device: DeviceRecord,
+    { channel, payload, connection, once }: CallInput,
+    connected: boolean,
+  ): Promise<CallAnswer> {
+    const changes = DOOR_CHANGE_CHANNELS.has(channel)
+    if (changes && connection !== undefined && once !== undefined) {
+      const answered = doorChanges.get(`${device.id} ${connection}`)?.get(once)
+      if (answered !== undefined) return answered
+    }
+    if (!connected || connection === undefined) {
+      if (changes) {
+        log.warn(`[doors] ${device.id}: ${channel} was refused, its page is not connected`)
+      }
+      return Promise.resolve(nobody(ipcFail('network', NOT_CONNECTED)))
+    }
+    const { id, name } = device
+    const ask = (): Promise<CallAnswer> =>
+      route(channel, payload, { watcher: connection, device: { id, name } }).then(nobody)
+    if (!changes) return ask()
+    if (once === undefined) {
+      return Promise.resolve(nobody(ipcFail('invalid-request', 'A door request needs its own id.')))
+    }
+    const key = `${device.id} ${connection}`
+    const made = doorChanges.get(key) ?? new Map<string, Promise<CallAnswer>>()
+    doorChanges.set(key, made)
+    const answer = ask()
+    made.set(once, answer)
+    return answer
   }
 
   /** Everything that writes door links: between the check of a `base` and the write, nothing else may. */
@@ -275,14 +339,24 @@ export function createCalls(options: CallsOptions): Calls {
   }
 
   return {
-    async call(device, { channel, payload }) {
-      const nobody = (result: IpcResult<unknown>): CallAnswer => ({ result, tell: 'nobody' })
+    connectionGone(connection) {
+      setTimeout(() => {
+        for (const key of doorChanges.keys()) if (key.endsWith(connection)) doorChanges.delete(key)
+      }, DOOR_ANSWER_KEEP_MS).unref()
+      core.connection()?.doorWatcherGone(connection)
+    },
+
+    async call(device, input, connected) {
+      const { channel, payload } = input
       const name = callName(channel)
       if (name === null) {
         return nobody(ipcFail('invalid-request', 'OverWatch does not know this call.'))
       }
       const refused = refuseCall(name, device.role)
       if (refused !== null) return nobody(refused)
+      if (DOOR_WATCH_CHANNELS.has(channel) || DOOR_CHANGE_CHANNELS.has(channel)) {
+        return doorCall(device, input, connected)
+      }
 
       if (isOwnCall(name)) {
         try {

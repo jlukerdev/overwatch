@@ -48,7 +48,7 @@ import {
   emergencyModeName,
   emergencyResultToast,
   emergencyStartBlock,
-  SEND_FAILED_REASON,
+  SEND_FAILED,
   type EmergencyMode,
 } from './doorActions'
 import {
@@ -165,10 +165,10 @@ export function DoorsScreen({ onOpenSettings }: { onOpenSettings: () => void }):
       showToast(
         result.ok
           ? doorActionResultToast(result.value)
-          : doorActionFailureToast(action, title, minutes, result.error.message),
+          : doorActionFailureToast(action, title, minutes, result.error),
       )
     } catch {
-      showToast(doorActionFailureToast(action, title, minutes, SEND_FAILED_REASON))
+      showToast(doorActionFailureToast(action, title, minutes, SEND_FAILED))
     } finally {
       actingRef.current.delete(doorId)
       setActing(new Set(actingRef.current))
@@ -184,11 +184,10 @@ export function DoorsScreen({ onOpenSettings }: { onOpenSettings: () => void }):
     const current = useAppStore.getState().doorsScreen.emergency
     if (current === null || (on && emergencyStartBlock(mode, current) !== null)) {
       showToast(
-        emergencyFailureToast(
-          mode,
-          on,
-          'The emergency status changed or is not known right now, so nothing was sent.',
-        ),
+        emergencyFailureToast(mode, on, {
+          kind: 'unavailable',
+          message: 'The emergency status changed or is not known right now, so nothing was sent.',
+        }),
       )
       return
     }
@@ -199,10 +198,10 @@ export function DoorsScreen({ onOpenSettings }: { onOpenSettings: () => void }):
       showToast(
         result.ok
           ? emergencyResultToast(mode, on, result.value)
-          : emergencyFailureToast(mode, on, result.error.message),
+          : emergencyFailureToast(mode, on, result.error),
       )
     } catch {
-      showToast(emergencyFailureToast(mode, on, SEND_FAILED_REASON))
+      showToast(emergencyFailureToast(mode, on, SEND_FAILED))
     } finally {
       emergencyBusyRef.current = false
       setEmergencyBusy(false)
@@ -233,9 +232,10 @@ export function DoorsScreen({ onOpenSettings }: { onOpenSettings: () => void }):
 
   const body = doorsBody(state)
   const warning = doorsReadWarning(state)
-  const camerasNotice = body === 'loading' ? null : cameraListNotice(cameras, links)
+  // Linking is an Editor's (DEV-2), and so is connecting.
+  const camerasNotice = body === 'loading' || !canEdit() ? null : cameraListNotice(cameras, links)
   const banners = activeEmergencies(state.emergency)
-  const errorHint = state.error === null ? null : doorsErrorHint(state.error)
+  const errorHint = state.error === null ? null : doorsErrorHint(state.error, canEdit())
 
   const cardList =
     cards.length === 0 || body === 'loading' ? null : (

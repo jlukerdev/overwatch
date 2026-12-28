@@ -17,8 +17,15 @@ import {
   type UnlockLogFs,
 } from '../../src/core/access/unlockLog'
 
-/** The four P5.6 detail fields as a cell unlock writes them. Spelled out so `toEqual` sees them. */
-const NO_DETAILS = { doorName: null, minutes: null, lockdown: null, evacuation: null } as const
+/** The detail fields as a cell unlock in the desktop app writes them. Spelled out so `toEqual` sees them. */
+const NO_DETAILS = {
+  doorName: null,
+  minutes: null,
+  lockdown: null,
+  evacuation: null,
+  deviceId: null,
+  deviceName: null,
+} as const
 
 const SUCCESS: UnlockAttempt = {
   action: 'unlock',
@@ -70,7 +77,8 @@ describe('formatUnlockLogLine', () => {
     expect(line).toBe(
       '{"time":"2026-11-18T09:15:02.123Z","action":"unlock","cameraRef":"cam-bell:package",' +
         '"cameraName":"Front Doorbell","doorId":"door-front","doorName":null,"minutes":null,' +
-        '"lockdown":null,"evacuation":null,"result":"success","errorKind":null,"message":null}\n',
+        '"lockdown":null,"evacuation":null,"result":"success","errorKind":null,"message":null,' +
+        '"deviceId":null,"deviceName":null}\n',
     )
   })
 
@@ -91,6 +99,8 @@ describe('formatUnlockLogLine', () => {
       'result',
       'errorKind',
       'message',
+      'deviceId',
+      'deviceName',
     ])
     const old = ['time', 'cameraRef', 'cameraName', 'doorId', 'result', 'errorKind', 'message']
     expect(keys.filter((key) => old.includes(key))).toEqual(old)
@@ -137,7 +147,7 @@ describe('formatUnlockLogLine', () => {
       '{"time":"2026-11-18T09:15:02.123Z","action":"custom","cameraRef":null,' +
         '"cameraName":null,"doorId":"door-front","doorName":"House - 1F - Front Door",' +
         '"minutes":45,"lockdown":null,"evacuation":null,"result":"success","errorKind":null,' +
-        '"message":null}\n',
+        '"message":null,"deviceId":null,"deviceName":null}\n',
     )
   })
 
@@ -167,7 +177,19 @@ describe('formatUnlockLogLine', () => {
       result: 'unknown',
       errorKind: 'timeout',
       message: 'The Access API did not answer in time.',
+      deviceId: null,
+      deviceName: null,
     })
+  })
+
+  it('names the device on an OverWatch Server (DEV-5)', () => {
+    const line = formatUnlockLogLine({
+      time: FIXED.toISOString(),
+      ...REFUSED,
+      deviceId: 'id-1',
+      deviceName: 'Front desk "iPad"',
+    })
+    expect(JSON.parse(line)).toMatchObject({ deviceId: 'id-1', deviceName: 'Front desk "iPad"' })
   })
 
   it('keeps a message with a newline on one line, and drops fields it does not know', () => {

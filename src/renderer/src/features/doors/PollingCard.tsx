@@ -26,6 +26,7 @@ import {
   POLLING_HELP,
   POLLING_LABELS,
   pollingCanSave,
+  pollingDraftAfter,
   pollingDraftFrom,
   pollingFieldError,
   pollingInputFrom,
@@ -40,6 +41,13 @@ export function PollingCard({ polling }: { polling: AccessPolling }): JSX.Elemen
   const [draft, setDraft] = useState<PollingDraft>(() => pollingDraftFrom(polling))
   const [saving, setSaving] = useState(false)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
+
+  // What another device saved comes in around what is typed here.
+  const [synced, setSynced] = useState(polling)
+  if (ACCESS_POLLING_FIELDS.some((field) => polling[field] !== synced[field])) {
+    setSynced(polling)
+    setDraft(pollingDraftAfter(draft, synced, polling))
+  }
 
   const canSave = pollingCanSave(draft, polling) && !saving
   const defaults = defaultPollingDraft()

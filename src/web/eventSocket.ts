@@ -43,6 +43,8 @@ export interface EventSocketDeps {
   /** A connection has stayed open for STEADY_MS. Once per page. */
   readonly onSteady: () => void
   readonly onFailed: () => void
+  /** An open connection is gone, however it ended. */
+  readonly onLost: () => void
   readonly onSessionEnded: () => void
 }
 
@@ -51,6 +53,8 @@ export interface EventSocket {
   /** Connect now if not connected, or silent too long. `replace` drops a good socket as well. */
   wake(replace: boolean): void
   stop(): void
+  /** Open, and heard from lately. */
+  isLive(): boolean
 }
 
 export function createEventSocket(deps: EventSocketDeps): EventSocket {
@@ -80,6 +84,7 @@ export function createEventSocket(deps: EventSocketDeps): EventSocket {
   const drop = (): void => {
     clearTimer()
     const old = socket
+    const wasOpen = isOpen
     socket = null
     isOpen = false
     if (old === null) return
@@ -87,6 +92,7 @@ export function createEventSocket(deps: EventSocketDeps): EventSocket {
     old.onclose = null
     old.onmessage = null
     old.close()
+    if (wasOpen) deps.onLost()
   }
 
   const lost = (): void => {
@@ -156,5 +162,6 @@ export function createEventSocket(deps: EventSocketDeps): EventSocket {
       reconnect()
     },
     stop,
+    isLive: () => isOpen && !silentTooLong(),
   }
 }

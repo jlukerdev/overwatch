@@ -267,6 +267,7 @@ function setup(options: SetupOptions = {}) {
     setDoorEmergency: vi.fn<(input: DoorEmergencyInput) => Promise<IpcResult<DoorEmergencyResult>>>(
       (input) => Promise.resolve({ ok: true, value: { ...input, outcome: 'done', reason: null } }),
     ),
+    doorWatcherGone: vi.fn<(watcher: string) => void>(),
     accessPollingChanged: vi.fn<() => void>(),
     recover: vi.fn<(reason: 'resume' | 'network') => void>(),
     accessInputsChanged:
@@ -1917,7 +1918,7 @@ describe('the removed door list call (DOOR-1, P5.6)', () => {
 describe('unlockDoor (DOOR-3/4/5, P5.4)', () => {
   it('passes only the camera ref to the manager and its answer back', async () => {
     const result = await h.call(IPC.unlockDoor, { cameraRef: 'cam-1:package' })
-    expect(h.manager.unlockDoor).toHaveBeenCalledExactlyOnceWith('cam-1:package')
+    expect(h.manager.unlockDoor).toHaveBeenCalledExactlyOnceWith('cam-1:package', undefined)
     expect(result).toEqual({
       ok: true,
       value: { doorId: 'door-1', cameraName: 'Front Door Cam', outcome: 'unlocked', reason: null },
@@ -1956,16 +1957,16 @@ describe('unlockDoor (DOOR-3/4/5, P5.4)', () => {
 describe('watchDoors (DOOR-6, P5.5)', () => {
   it('passes the flag to the manager and its states back', async () => {
     const result = await h.call(IPC.watchDoors, { watching: true })
-    expect(h.manager.watchDoors).toHaveBeenCalledExactlyOnceWith(true)
+    expect(h.manager.watchDoors).toHaveBeenCalledExactlyOnceWith(true, undefined)
     expect(result).toEqual({ ok: true, value: { 'door-1': { relay: 'lock', position: null } } })
     h.manager.watchDoors.mockReturnValueOnce({ ok: true, value: {} })
     expect(await h.call(IPC.watchDoors, { watching: false })).toEqual({ ok: true, value: {} })
-    expect(h.manager.watchDoors).toHaveBeenLastCalledWith(false)
+    expect(h.manager.watchDoors).toHaveBeenLastCalledWith(false, undefined)
   })
 
   it('takes no door id from the renderer: an unknown key is not passed on', async () => {
     await h.call(IPC.watchDoors, { watching: true, doorIds: ['door-9'] })
-    expect(h.manager.watchDoors).toHaveBeenCalledExactlyOnceWith(true)
+    expect(h.manager.watchDoors).toHaveBeenCalledExactlyOnceWith(true, undefined)
   })
 
   it('is allowed during a perf run: it changes no config', async () => {
@@ -2053,14 +2054,14 @@ describe('telling the door-state monitor what changed (DOOR-6, P5.5)', () => {
 describe('watchDoorsScreen (P5.6)', () => {
   it('passes the flag to the manager and its state back', async () => {
     const result = await h.call<DoorsScreenState>(IPC.watchDoorsScreen, { open: true })
-    expect(h.manager.watchDoorsScreen).toHaveBeenCalledExactlyOnceWith(true)
+    expect(h.manager.watchDoorsScreen).toHaveBeenCalledExactlyOnceWith(true, undefined)
     expect(result.ok && result.value.doors).toEqual([FRONT_DOOR])
     h.manager.watchDoorsScreen.mockReturnValueOnce({ ok: true, value: emptyDoorsScreenState() })
     expect(await h.call(IPC.watchDoorsScreen, { open: false })).toEqual({
       ok: true,
       value: emptyDoorsScreenState(),
     })
-    expect(h.manager.watchDoorsScreen).toHaveBeenLastCalledWith(false)
+    expect(h.manager.watchDoorsScreen).toHaveBeenLastCalledWith(false, undefined)
   })
 
   it('carries a reason nothing is read as the state, not as a failed call', async () => {
@@ -2100,11 +2101,14 @@ describe('doorAction (DOOR-3/4/5, P5.6)', () => {
       action: 'custom',
       minutes: 45,
     })
-    expect(h.manager.doorAction).toHaveBeenCalledExactlyOnceWith({
-      doorId: 'door-1',
-      action: 'custom',
-      minutes: 45,
-    })
+    expect(h.manager.doorAction).toHaveBeenCalledExactlyOnceWith(
+      {
+        doorId: 'door-1',
+        action: 'custom',
+        minutes: 45,
+      },
+      undefined,
+    )
     expect(result).toEqual({
       ok: true,
       value: {
@@ -2121,10 +2125,13 @@ describe('doorAction (DOOR-3/4/5, P5.6)', () => {
 
   it('passes on nothing but the three fields: an extra key never reaches the manager', async () => {
     await h.call(IPC.doorAction, { doorId: 'door-1', action: 'lock', sent: 'keep_unlock', n: 2 })
-    expect(h.manager.doorAction).toHaveBeenCalledExactlyOnceWith({
-      doorId: 'door-1',
-      action: 'lock',
-    })
+    expect(h.manager.doorAction).toHaveBeenCalledExactlyOnceWith(
+      {
+        doorId: 'door-1',
+        action: 'lock',
+      },
+      undefined,
+    )
   })
 
   it('never reaches the manager with a payload the schema refuses', async () => {
@@ -2184,10 +2191,13 @@ describe('setDoorEmergency (DOOR-3/4/5, P5.6)', () => {
       lockdown: false,
       evacuation: true,
     })
-    expect(h.manager.setDoorEmergency).toHaveBeenCalledExactlyOnceWith({
-      lockdown: false,
-      evacuation: true,
-    })
+    expect(h.manager.setDoorEmergency).toHaveBeenCalledExactlyOnceWith(
+      {
+        lockdown: false,
+        evacuation: true,
+      },
+      undefined,
+    )
     expect(result).toEqual({
       ok: true,
       value: { lockdown: false, evacuation: true, outcome: 'done', reason: null },

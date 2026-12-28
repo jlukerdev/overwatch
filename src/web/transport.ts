@@ -1,6 +1,7 @@
 // The browser's transport under `createBridge` (src/shared/bridge.ts): calls are POSTs to
 // `/api/call`, pushes come from the one `/api/events` socket. What Electron's window did is answered
-// here: full screen (./fullScreen.ts) and "a View is on screen" (./keepAwake.ts).
+// here: full screen (./fullScreen.ts) and "a View is on screen" (./keepAwake.ts). Door calls have
+// rules of their own (./doorCalls.ts).
 //
 // **After a gap.** The server greets every connection with its status, inventory and go2rtc state.
 // Settings changes sent while there was no connection are lost, so every open also emits
@@ -21,10 +22,13 @@ import {
   API_PATHS,
   EventMessageSchema,
   HEARTBEAT_CHANNEL,
+  HELLO_CHANNEL,
+  HelloSchema,
   SessionInfoSchema,
   type SessionInfo,
 } from '@shared/server'
 import { wireParse } from '@shared/wire'
+import { createDoorCalls } from './doorCalls'
 import { createEventSocket, type SocketLike } from './eventSocket'
 import type { FullScreen } from './fullScreen'
 import type { KeepAwake } from './keepAwake'
@@ -39,6 +43,8 @@ export interface WebTransportDeps {
   readonly setTimer: (run: () => void, ms: number) => unknown
   readonly clearTimer: (timer: unknown) => void
   readonly now: () => number
+  /** A random UUID. */
+  readonly newId: () => string
   readonly fullScreen: FullScreen
   readonly keepAwake: KeepAwake
   /** The page has a working connection (./eventSocket.ts). Once. */
@@ -77,10 +83,10 @@ export function createWebTransport(deps: WebTransportDeps): WebTransport {
     deps.onSessionChanged()
   }
 
-  const post: Post = async (path, body) => {
+  const post: Post = async (path, body, timeoutMs) => {
     if (over) throw new SessionEndedError()
     try {
-      return await deps.post(path, body)
+      return await deps.post(path, body, timeoutMs)
     } catch (err) {
       if (err instanceof SessionEndedError) sessionChanged()
       throw err
@@ -114,6 +120,12 @@ export function createWebTransport(deps: WebTransportDeps): WebTransport {
       return
     }
     if (message.data.channel === HEARTBEAT_CHANNEL) return
+    if (message.data.channel === HELLO_CHANNEL) {
+      const hello = HelloSchema.safeParse(message.data.payload)
+      if (hello.success) doors.connected(hello.data.connection)
+      return
+    }
+    doors.pushed(message.data.channel)
     emit(message.data.channel, message.data.payload)
   }
 
@@ -131,7 +143,18 @@ export function createWebTransport(deps: WebTransportDeps): WebTransport {
       void checkSession()
     },
     onFailed: () => void checkSession(),
+    onLost: () => {
+      doors.lost()
+    },
     onSessionEnded: sessionChanged,
+  })
+
+  const doors = createDoorCalls({
+    post,
+    emit,
+    isLive: () => socket.isLive(),
+    newId: deps.newId,
+    setTimer: deps.setTimer,
   })
 
   const emitWindowState = (): void => {
@@ -150,6 +173,7 @@ export function createWebTransport(deps: WebTransportDeps): WebTransport {
       if (channel === IPC.setFullScreen.channel) {
         return deps.fullScreen.set(SetFullScreenInputSchema.parse(payload).fullScreen)
       }
+      if (doors.handles(channel)) return doors.invoke(channel, payload)
       try {
         return await post(API_PATHS.call, { channel, payload })
       } catch (err) {

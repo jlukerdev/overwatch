@@ -186,6 +186,20 @@ export interface ConnectionManagerOptions {
   ) => DoorNotificationsHandle | null
 }
 
+/**
+ * Who makes a door call (DEV-5). The desktop app has one window, an OverWatch Server one caller per
+ * open page. It never comes from the payload.
+ */
+export interface DoorCaller {
+  /** What its door watches are counted under, and what `doorWatcherGone` ends. */
+  readonly watcher: string
+  /** For the unlock log (DOOR-5); `null` in the desktop app. */
+  readonly device: { readonly id: string; readonly name: string } | null
+}
+
+/** The desktop app's window. */
+export const WINDOW_CALLER: DoorCaller = { watcher: 'window', device: null }
+
 export interface ConnectionManager {
   /** CON-5, recomputed on every call: the derived parts can change without anything happening. */
   status(): ConnectionStatus
@@ -235,7 +249,7 @@ export interface ConnectionManager {
    * attempt, refusals included, is appended to the unlock log (DOOR-5) without the answer waiting
    * for the write. Never rejects.
    */
-  unlockDoor(cameraRef: string): Promise<IpcResult<UnlockResult>>
+  unlockDoor(cameraRef: string, caller?: DoorCaller): Promise<IpcResult<UnlockResult>>
   /**
    * DOOR-6 (P5.5): the Live screen says whether it shows an unlock control. Answers what is known
    * right now (`{}` when stopping, before the first read, or while the monitor cannot run); changes
@@ -244,8 +258,9 @@ export interface ConnectionManager {
    * not even the client is resolved), the Access address resolves, a token is stored and at least
    * one door is linked. It only reads (`GET /doors`, the notifications socket); it never unlocks.
    * Never fails: a read that fails shows as doors missing from the map and as the Access status.
+   * Counted per caller: the renderer "is watching" while any of them is.
    */
-  watchDoors(watching: boolean): IpcResult<DoorStates>
+  watchDoors(watching: boolean, caller?: DoorCaller): IpcResult<DoorStates>
   /**
    * P5.6: the Doors screen says whether it is open. A second, independent reason for the door-state
    * monitor to run: it runs while Access is on (DOOR-0), the address resolves, a token is stored
@@ -254,27 +269,33 @@ export interface ConnectionManager {
    * and the emergency status; all of it is read-only. Answers the state right now (everything
    * unknown when closing); changes follow as `IPC_EVENTS.doorsScreen`. Never fails: why the doors
    * cannot be read — Access off, no address, no token, a rejected token or certificate, the last
-   * failed read — is the state's `error`.
+   * failed read — is the state's `error`. Counted per caller, like `watchDoors`; opening it while
+   * another caller has it open asks for a read now, because nothing starts afresh by itself then.
    */
-  watchDoorsScreen(open: boolean): IpcResult<DoorsScreenState>
+  watchDoorsScreen(open: boolean, caller?: DoorCaller): IpcResult<DoorsScreenState>
+  /** DEV-5: this watcher's page is gone, so it watches nothing any more. */
+  doorWatcherGone(watcher: string): void
   /**
    * DOOR-3/4/5 (P5.6): one action on one door from the Doors screen — **changes a physical door**.
    * In this order: DOOR-0 answers `disabled`; a door id that is not in the list main itself last
-   * read from the current console (while the Doors screen is open) answers `not-found`; a door with
-   * no hub answers `bad-request` — all three with no Access call. Otherwise exactly **one** PUT
+   * read from the current console (while the caller has the Doors screen open) answers `not-found`;
+   * a door with no hub answers `bad-request` — all three with no Access call. Otherwise exactly **one** PUT
    * (`…/unlock` or `…/lock_rule`), never retried, never on a timer, every failure
    * `retryable: false`; a PUT that may have reached the console without an answer is ok with
    * `outcome: 'unknown'`. Every attempt, the three refusals included, is appended to the unlock log
    * (DOOR-5) without the answer waiting for the write. Never rejects.
    */
-  doorAction(input: DoorActionInput): Promise<IpcResult<DoorActionResult>>
+  doorAction(input: DoorActionInput, caller?: DoorCaller): Promise<IpcResult<DoorActionResult>>
   /**
    * DOOR-3/4/5 (P5.6): lockdown / evacuation of **every** door, or back to normal. DOOR-0 answers
    * `disabled` with no call; otherwise exactly **one** `PUT /doors/settings/emergency`, never
    * retried, with the same failure, unknown-outcome, logging and status rules as `doorAction`.
    * Never rejects.
    */
-  setDoorEmergency(input: DoorEmergencyInput): Promise<IpcResult<DoorEmergencyResult>>
+  setDoorEmergency(
+    input: DoorEmergencyInput,
+    caller?: DoorCaller,
+  ): Promise<IpcResult<DoorEmergencyResult>>
   /**
    * DOOR-6: something the door-state monitor depends on has just changed outside
    * `applyConsoleChange` — the Access token was stored or cleared, a certificate was accepted or
@@ -795,8 +816,8 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
 
   // --- the door-state monitor (DOOR-6, P5.5) ------------------------------------------------------
 
-  /** Whether the renderer has a Live screen with an unlock control up (`watchDoors`). */
-  let doorsWatched = false
+  /** The callers with a Live screen that has an unlock control up (`watchDoors`). */
+  const liveWatchers = new Set<string>()
   /** Built on first use, so a session that never watches builds nothing. One for the manager's life. */
   let doorMonitor: DoorStateMonitor | null = null
   /**
@@ -845,11 +866,11 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
   }
 
   /**
-   * P5.6: whether the renderer has the Doors screen open (`watchDoorsScreen`). Independent of
-   * `doorsWatched`: the renderer mounts one screen and unmounts the other in either order.
+   * P5.6: the callers with the Doors screen open (`watchDoorsScreen`). Independent of
+   * `liveWatchers`: the renderer mounts one screen and unmounts the other in either order.
    */
-  let doorsScreenOpen = false
-  /** `JSON` of the Doors screen state the renderer was last given, so only a change is pushed. */
+  const screenWatchers = new Set<string>()
+  /** `JSON` of the Doors screen state every watcher was last given, so only a change is pushed. */
   let doorsScreenSent = JSON.stringify(emptyDoorsScreenState())
   /**
    * True while `watchDoorsScreen` is working out its answer. What changes during the call (the
@@ -872,7 +893,7 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
       services.current.console.accessEnabled &&
       credentialStored('access') &&
       endpointOf('access') !== null &&
-      ((doorsWatched && linkedDoorIds().size > 0) || doorsScreenOpen)
+      ((liveWatchers.size > 0 && linkedDoorIds().size > 0) || screenWatchers.size > 0)
     )
   }
 
@@ -936,7 +957,7 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
    * reason nothing is being read, if there is one.
    */
   function doorsScreenState(): DoorsScreenState {
-    if (!doorsScreenOpen) return emptyDoorsScreenState()
+    if (screenWatchers.size === 0) return emptyDoorsScreenState()
     // MODE-4: nothing is read, and nothing the monitor kept from before the switch is shown.
     if (rtspMode()) return { ...emptyDoorsScreenState(), error: doorsScreenBlocked() }
     const monitored = doorMonitor?.screen ?? emptyDoorsScreenState()
@@ -953,7 +974,7 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
     const key = JSON.stringify(next)
     if (key === doorsScreenSent) return
     doorsScreenSent = key
-    if (doorsScreenOpen) emit(IPC_EVENTS.doorsScreen.channel, next)
+    if (screenWatchers.size > 0) emit(IPC_EVENTS.doorsScreen.channel, next)
   }
 
   /**
@@ -1001,7 +1022,7 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
       onHalt: doorMonitorHalted,
       intervals: doorMonitorIntervals,
       screen: {
-        open: () => doorsScreenOpen,
+        open: () => screenWatchers.size > 0,
         // Both quiet: a round is a request per door, every `detailsSec`, and on a console older
         // than Access 1.24.6 each of them fails for ever. The details monitor logs transitions.
         readEmergency: () => services.access().emergencyStatus({ quiet: true }),
@@ -1041,18 +1062,25 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
     pushDoorsScreen()
   }
 
-  function watchDoors(watching: boolean): IpcResult<DoorStates> {
+  function setWatcher(watchers: Set<string>, watcher: string, watching: boolean): void {
+    if (watching) watchers.add(watcher)
+    else watchers.delete(watcher)
+  }
+
+  function watchDoors(watching: boolean, caller = WINDOW_CALLER): IpcResult<DoorStates> {
     // Recorded in either mode: it is the renderer's state, and the monitor's conditions read it.
-    doorsWatched = watching
+    setWatcher(liveWatchers, caller.watcher, watching)
     syncDoorMonitor()
     // MODE-4: no door is read in RTSP mode, so no state is known.
     if (rtspMode()) return ipcOk({})
     return ipcOk(doorMonitor?.states ?? {})
   }
 
-  function watchDoorsScreen(open: boolean): IpcResult<DoorsScreenState> {
-    const changed = doorsScreenOpen !== open
-    doorsScreenOpen = open
+  function watchDoorsScreen(open: boolean, caller = WINDOW_CALLER): IpcResult<DoorsScreenState> {
+    const wasOpen = screenWatchers.size > 0
+    setWatcher(screenWatchers, caller.watcher, open)
+    const changed = wasOpen !== screenWatchers.size > 0
+    const others = screenWatchers.size > (open ? 1 : 0)
     const wasRunning = doorMonitor?.running === true
     doorsScreenAnswering = true
     try {
@@ -1061,14 +1089,27 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
       // changed: every door now (and a read at once), or back to the linked ones. One that has
       // just started reads the flag itself.
       if (changed && wasRunning) doorMonitor?.screenChanged()
+      else if (open && others && wasRunning) {
+        // Its list may be seconds old, and this may be a Refresh.
+        doorMonitor?.poke('another Doors screen opened')
+        doorMonitor?.refreshDetails('another Doors screen opened')
+      }
     } finally {
       doorsScreenAnswering = false
     }
     // The answer is the reset or the first state, so it is also what the next push is compared
-    // with: nothing is pushed for a state the renderer has just been handed.
-    const answer = doorsScreenState()
-    doorsScreenSent = JSON.stringify(answer)
-    return ipcOk(answer)
+    // with: nothing is pushed for a state the renderer has just been handed. Only this caller gets
+    // it, though, so with others watching a change goes out as a push.
+    const current = doorsScreenState()
+    if (others) pushDoorsScreen()
+    else doorsScreenSent = JSON.stringify(current)
+    return ipcOk(open ? current : emptyDoorsScreenState())
+  }
+
+  function doorWatcherGone(watcher: string): void {
+    const caller: DoorCaller = { watcher, device: null }
+    if (liveWatchers.has(watcher)) watchDoors(false, caller)
+    if (screenWatchers.has(watcher)) watchDoorsScreen(false, caller)
   }
 
   function accessInputsChanged(
@@ -1292,7 +1333,10 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
    * reads `connected`. Not serialized: an unlock moves no subscription, and two presses on two
    * doors are two independent requests.
    */
-  async function unlockDoor(cameraRef: string): Promise<IpcResult<UnlockResult>> {
+  async function unlockDoor(
+    cameraRef: string,
+    caller = WINDOW_CALLER,
+  ): Promise<IpcResult<UnlockResult>> {
     const { cameraId } = parseCameraRef(cameraRef)
     // The camera's name for the toast and the log, from the inventory main already holds — no
     // extra call (user decision 2026-11-18: no Access read for the door name either).
@@ -1315,6 +1359,7 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
         cameraName,
         doorId: linked,
         ...logged,
+        ...loggedDevice(caller),
       }
       // Ids and the kind only in the console log: the message can name the address.
       log(
@@ -1505,6 +1550,11 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
     if (then.details !== null) doorMonitor?.refreshDetails(reason, then.details)
   }
 
+  /** DOOR-5: which device asked. Nothing on the desktop; the log writes `null` there. */
+  function loggedDevice({ device }: DoorCaller): Pick<UnlockAttempt, 'deviceId' | 'deviceName'> {
+    return device === null ? {} : { deviceId: device.id, deviceName: device.name }
+  }
+
   /**
    * The line both Doors screen actions write: console log and unlock log.
    *
@@ -1512,7 +1562,7 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
    * a `doorName`): a refused id is whatever the renderer sent, and unvetted text does not belong in
    * a plain-text log. The unlock log does record it — as a JSON string, so it cannot break a line.
    */
-  function recordDoorAttempt(attempt: UnlockAttempt): void {
+  function recordDoorAttempt(caller: DoorCaller, attempt: UnlockAttempt): void {
     const which =
       attempt.action === 'emergency'
         ? 'every door'
@@ -1525,7 +1575,7 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
       })`,
     )
     // Not awaited: `append` never rejects, and its queue keeps the lines in call order.
-    if (unlockLog !== null) void unlockLog.append(attempt)
+    if (unlockLog !== null) void unlockLog.append({ ...attempt, ...loggedDevice(caller) })
   }
 
   /**
@@ -1538,7 +1588,8 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
    *  2. **The door id must be one main read itself.** The cell's unlock never takes a door id
    *     (DOOR-4): main resolves the door from the saved links, so a renderer bug can only reach a
    *     door the user linked. A door with no linked camera has no such anchor, so the anchor here
-   *     is the door list main last read from the *current* console while the Doors screen is open
+   *     is the door list main last read from the *current* console while this caller has the
+   *     Doors screen open
    *     (the monitor's `knownDoor`). An id that is not in it — never read, read from an endpoint
    *     or with a token since replaced, the screen not open, the reading stopped — is `not-found`
    *     with **no Access call**. The id is compared, never interpreted.
@@ -1563,7 +1614,10 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
    *
    * Not serialized, like `unlockDoor`: it moves no subscription.
    */
-  async function doorAction(input: DoorActionInput): Promise<IpcResult<DoorActionResult>> {
+  async function doorAction(
+    input: DoorActionInput,
+    caller = WINDOW_CALLER,
+  ): Promise<IpcResult<DoorActionResult>> {
     const { doorId, action } = input
     const minutes = action === 'custom' ? (input.minutes ?? null) : null
 
@@ -1572,7 +1626,7 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
       message: string,
       doorName: string | null,
     ): IpcResult<DoorActionResult> => {
-      recordDoorAttempt({
+      recordDoorAttempt(caller, {
         // Nothing was sent, so this is what was asked (`lock`, not the `lock_now` it becomes).
         action,
         cameraRef: null,
@@ -1598,8 +1652,10 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
         null,
       )
     }
-    // Rule 2: only a door main has itself read from the current console.
-    const door = doorMonitor?.knownDoor(doorId) ?? null
+    // Rule 2: only a door main has itself read from the current console, for this caller's screen.
+    const door = screenWatchers.has(caller.watcher)
+      ? (doorMonitor?.knownDoor(doorId) ?? null)
+      : null
     if (door === null) {
       return refuse(
         'not-found',
@@ -1654,7 +1710,7 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
       outcome: unknownReason === null ? 'done' : 'unknown',
       reason: unknownReason,
     }))
-    recordDoorAttempt({
+    recordDoorAttempt(caller, {
       action: sent,
       cameraRef: null,
       cameraName: null,
@@ -1683,12 +1739,13 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
    */
   async function setDoorEmergency(
     input: DoorEmergencyInput,
+    caller = WINDOW_CALLER,
   ): Promise<IpcResult<DoorEmergencyResult>> {
     const { lockdown, evacuation } = input
     const action: UnlockLogAction = 'emergency'
     const logged = { action, cameraRef: null, cameraName: null, doorId: null, lockdown, evacuation }
     const refuse = (kind: IpcError['kind'], message: string): IpcResult<DoorEmergencyResult> => {
-      recordDoorAttempt({ ...logged, result: 'failure', errorKind: kind, message })
+      recordDoorAttempt(caller, { ...logged, result: 'failure', errorKind: kind, message })
       return ipcFail(kind, message, { endpoint: endpointOf('access')?.hostPort ?? null })
     }
     // MODE-4, before DOOR-0: no Access call in RTSP mode. Logged like DOOR-0's refusal.
@@ -1718,7 +1775,7 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
         reason: unknownReason,
       }),
     )
-    recordDoorAttempt({ ...logged, ...ended })
+    recordDoorAttempt(caller, { ...logged, ...ended })
     // Every door's rule and relay may have moved with it: a full details round.
     afterDoorPut(outcome, 'the emergency status was changed', {
       readAfterFailure: true,
@@ -1993,8 +2050,8 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
   }
 
   async function shutdown(): Promise<void> {
-    doorsWatched = false
-    doorsScreenOpen = false
+    liveWatchers.clear()
+    screenWatchers.clear()
     stopDoorMonitor()
     await stopFeed()
     await services.pins.closeAll()
@@ -2003,9 +2060,9 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
   // The seven that move the subscriptions go through the queue; `testConnection`, `cameras`,
   // `snapshot`, `streamQualities`, `unlockDoor`, `doorAction` and `setDoorEmergency` are
   // plain requests that touch none of that state, so serializing them would only make the UI wait
-  // for a reconnect's backoff. `watchDoors`, `watchDoorsScreen`, `accessPollingChanged` and
-  // `accessInputsChanged` are synchronous and move only the door-state monitor, which
-  // `applyConsoleChange` holds still while the address is being replaced.
+  // for a reconnect's backoff. `watchDoors`, `watchDoorsScreen`, `doorWatcherGone`,
+  // `accessPollingChanged` and `accessInputsChanged` are synchronous and move only the door-state
+  // monitor, which `applyConsoleChange` holds still while the address is being replaced.
   return {
     status,
     cachedCameras: currentCameras,
@@ -2020,6 +2077,7 @@ export function createConnectionManager(options: ConnectionManagerOptions): Conn
     unlockDoor,
     watchDoors,
     watchDoorsScreen,
+    doorWatcherGone,
     doorAction,
     setDoorEmergency,
     accessInputsChanged,

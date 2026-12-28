@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { normalizePairingCode, PairInputSchema } from '@shared/server'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LAST_SEEN_EVERY_MS, openDeviceStore, type DeviceStore } from '../../src/server/devices'
 import {
   ATTEMPT_WINDOW_MS,
@@ -17,18 +17,27 @@ import { testLog } from './serverHarness'
 
 let dataDir: string
 let at: number
+/** How far the monotonic clock is; `pass` moves both, setting `at` alone is a changed wall clock. */
+let run: number
+const elapsed = (): number => run
+const pass = (ms: number): void => {
+  at += ms
+  run += ms
+}
 let log: ReturnType<typeof testLog>
 const now = (): number => at
 beforeEach(async () => {
   dataDir = await mkdtemp(join(tmpdir(), 'ow-devices-'))
   at = Date.now()
+  run = 1000
   log = testLog()
 })
 afterEach(async () => {
   await rm(dataDir, { recursive: true, force: true })
 })
 
-const open = (): Promise<DeviceStore> => openDeviceStore({ dataDir, log, now })
+const open = (): Promise<DeviceStore> =>
+  openDeviceStore({ dataDir, log, now, elapsed, firstRetryMs: 20 })
 const path = (): string => join(dataDir, 'devices.json')
 const gone = (): void => undefined
 
@@ -78,30 +87,54 @@ describe('the device store', () => {
     expect(store.hasEditor()).toBe(true)
   })
 
-  it('forgets a revoked device even when that cannot be saved', async () => {
+  it('forgets a revoked device even when that cannot be saved, and saves it when it can', async () => {
     const store = await open()
-    await store.add({ name: 'e', role: 'editor' })
+    const editor = (await store.add({ name: 'e', role: 'editor' })).device.id
     const { device, token } = await store.add({ name: 'lost', role: 'viewer' })
     await rm(dataDir, { recursive: true })
     await writeFile(dataDir, 'in the way')
-    let told = false
-    await expect(
-      store.revoke(device.id, () => {
-        told = true
-      }),
-    ).rejects.toThrow()
-    expect(told).toBe(true)
+    const told = vi.fn()
+    expect(await store.revoke(device.id, told)).toBe(false)
+    expect(told).toHaveBeenCalledTimes(1)
     expect(store.findByToken(token)).toBeNull()
+    // Again: not "no such device", because it is not finished.
+    expect(await store.revoke(device.id, told)).toBe(false)
+    expect(told).toHaveBeenCalledTimes(1)
+
+    await rm(dataDir)
+    await vi.waitFor(async () => {
+      expect((await open()).list().map((d) => d.id)).toEqual([editor])
+    })
+    expect(await store.revoke(device.id, told)).toBe(true)
+    await expect(store.revoke('00000000-0000-4000-8000-000000000001', told)).rejects.toThrow(
+      /no longer paired/,
+    )
+  })
+
+  it('tries once more to save a revoke before the server ends', async () => {
+    const store = await openDeviceStore({ dataDir, log, now, elapsed, firstRetryMs: 60_000 })
+    await store.add({ name: 'e', role: 'editor' })
+    const { device } = await store.add({ name: 'lost', role: 'viewer' })
+    await rm(dataDir, { recursive: true })
+    await writeFile(dataDir, 'in the way')
+    expect(await store.revoke(device.id, gone)).toBe(false)
+    await rm(dataDir)
+    await store.close()
+    expect((await open()).list().map((d) => d.name)).toEqual(['e'])
   })
 
   it('saves lastSeenAt at most every 5 minutes', async () => {
     const store = await open()
     const { device } = await store.add({ name: 'e', role: 'editor' })
-    at += LAST_SEEN_EVERY_MS - 1
+    pass(LAST_SEEN_EVERY_MS - 1)
     store.touch(device.id)
     await store.settled()
     expect(store.find(device.id)?.lastSeenAt).toBe(device.lastSeenAt)
-    at += 1
+    at += 24 * 60 * 60 * 1000 // The clock was set, which is not time passing.
+    store.touch(device.id)
+    await store.settled()
+    expect(store.find(device.id)?.lastSeenAt).toBe(device.lastSeenAt)
+    pass(1)
     store.touch(device.id)
     store.touch(device.id)
     await store.settled()
@@ -130,7 +163,7 @@ describe('the device store', () => {
 })
 
 describe('pairing codes', () => {
-  const make = () => createPairing({ dataDir, log, now })
+  const make = () => createPairing({ dataDir, log, now, elapsed })
   const WRONG = '22222222'
 
   it('open the role they were made for, once', async () => {
@@ -144,9 +177,23 @@ describe('pairing codes', () => {
 
   it('expire', async () => {
     const pairing = make()
-    const code = normalizePairingCode(pairing.createCode('viewer').code)
-    at += CODE_LIFETIME_MS
-    expect((await pairing.redeem(code)).ok).toBe(false)
+    const made = pairing.createCode('viewer')
+    expect(made.expiresInMs).toBe(CODE_LIFETIME_MS)
+    pass(CODE_LIFETIME_MS)
+    expect((await pairing.redeem(normalizePairingCode(made.code))).ok).toBe(false)
+  })
+
+  it('live and lock by time passing, whatever the wall clock is set to', async () => {
+    const pairing = make()
+    const day = 24 * 60 * 60 * 1000
+    for (const step of [365 * day, -700 * day]) {
+      const code = normalizePairingCode(pairing.createCode('viewer').code)
+      at += step
+      expect((await pairing.redeem(code)).ok).toBe(true)
+    }
+    for (let i = 0; i < MAX_FAILED_ATTEMPTS; i += 1) await pairing.redeem(WRONG)
+    at += day
+    expect(await pairing.redeem(WRONG)).toEqual({ ok: false, locked: true })
   })
 
   it('close after ten wrong ones, for a right one too, until the window has passed', async () => {
@@ -156,7 +203,7 @@ describe('pairing codes', () => {
     expect(burst.filter((r) => !r.ok && !r.locked)).toHaveLength(MAX_FAILED_ATTEMPTS)
     const code = normalizePairingCode(pairing.createCode('viewer').code)
     expect(await pairing.redeem(code)).toEqual({ ok: false, locked: true })
-    at += ATTEMPT_WINDOW_MS
+    pass(ATTEMPT_WINDOW_MS)
     const later = normalizePairingCode(pairing.createCode('viewer').code)
     expect((await pairing.redeem(later)).ok).toBe(true)
   })

@@ -44,6 +44,7 @@ import {
   type UnlockResult,
 } from '@shared/ipc'
 import type { AppMode } from '@shared/models'
+import { shareEqual } from './shareEqual'
 
 /** Whether the first `getState()` has landed. The UI shows a spinner, the error, or itself. */
 export type LoadPhase = 'loading' | 'ready' | 'failed'
@@ -62,6 +63,8 @@ export interface AppStoreState {
   secretsStored: SecretsStored
   connection: ConnectionStatus | null
   cameras: Camera[]
+  /** OverWatch Server only: what a save of `settings`' Views or door links is based on. */
+  revisions: AppState['revisions']
   /**
    * DOOR-6: the lock state of the linked doors main currently knows, by Access door id. A linked
    * door that is missing is **unknown** and is drawn neutral (features/door/doorState.ts). Always
@@ -84,6 +87,12 @@ export interface AppStoreState {
 
   /** Load (or reload) everything. Safe to call again; the UI calls it once on mount. */
   load: () => Promise<void>
+  /**
+   * Reads the state again because another device may have changed it (OverWatch Server), keeping every
+   * object that did not change. Calls made during a read share one more read after it. A failure
+   * changes nothing: the next event or reconnect asks again.
+   */
+  refresh: () => Promise<void>
   /**
    * Subscribes to main's pushes (status, inventory, camera state, door states, the Doors screen's
    * state, the window's full-screen state). Returns the unsubscribe, so the
@@ -209,6 +218,11 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
    */
   let pushes = 0
 
+  /** How many whole `AppState`s have been folded in, so an answer that one overtook is noticed. */
+  let answers = 0
+  let refreshing: Promise<void> | null = null
+  let refreshAgain = false
+
   // DOOR-6 (`watchDoors`). `doorWatching` is what the Live screen last asked for; `doorWatchCalls`
   // numbers the calls, so only the latest one's answer counts; `doorPushes` counts the pushes
   // applied, so an answer that a push overtook (the push is newer) does not undo it.
@@ -223,8 +237,50 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
 
   /** Folds a mutating call's `AppState` into the store and passes the result through unchanged. */
   const fold = (result: IpcResult<AppState>): IpcResult<AppState> => {
-    if (result.ok) set(fromAppState(result.value))
+    if (result.ok) {
+      answers += 1
+      set(fromAppState(result.value))
+    }
     return result
+  }
+
+  /**
+   * A mutating call. On a server other devices write too and answers can overtake each other, so the
+   * state is read again when another answer landed during the call, and when the call was refused:
+   * the likely reason is a change this page has not seen. `revisions` is what tells a server.
+   */
+  const mutate = async (call: () => Promise<IpcResult<AppState>>): Promise<IpcResult<AppState>> => {
+    const before = answers
+    const result = fold(await call())
+    const settled = result.ok && answers === before + 1
+    if (!settled && get().revisions !== undefined) void get().refresh()
+    return result
+  }
+
+  const readAgain = async (): Promise<void> => {
+    do {
+      refreshAgain = false
+      const pushesBefore = pushes
+      const answersBefore = answers
+      const result = await bridge().getState()
+      if (!result.ok) continue
+      // Which of the two is newer cannot be told, so ask once more.
+      if (answers !== answersBefore) {
+        refreshAgain = true
+        continue
+      }
+      answers += 1
+      const { connection, cameras, ...rest } = fromAppState(result.value)
+      const current = get()
+      const next = pushes === pushesBefore ? { connection, cameras, ...rest } : rest
+      const old = Object.fromEntries(
+        Object.keys(next).map((key) => [key, current[key as keyof AppStoreState]]),
+      )
+      set({
+        ...shareEqual(old, next),
+        ...(current.phase === 'failed' ? { phase: 'ready' as const, loadError: null } : {}),
+      })
+    } while (refreshAgain)
   }
 
   return {
@@ -237,17 +293,26 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
     secretsStored: NO_SECRETS,
     connection: null,
     cameras: [],
+    revisions: undefined,
     doorStates: NO_DOOR_STATES,
     doorsScreen: NO_DOORS_SCREEN,
     fullScreen: false,
 
     load: async () => {
       const before = pushes
+      const answersBefore = answers
       const result = await bridge().getState()
       if (!result.ok) {
         set({ phase: 'failed', loadError: result.error })
         return
       }
+      if (answers !== answersBefore) {
+        // A refresh or a save answered meanwhile, and `refresh` settles which is newer.
+        set({ phase: 'ready', loadError: null })
+        void get().refresh()
+        return
+      }
+      answers += 1
       const snapshot = fromAppState(result.value)
       if (pushes !== before) {
         // Keep what the pushes own — the status and the inventory — and take the rest.
@@ -259,10 +324,19 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
           keystoreAvailable: snapshot.keystoreAvailable,
           keystorePlainText: snapshot.keystorePlainText,
           secretsStored: snapshot.secretsStored,
+          revisions: snapshot.revisions,
         })
         return
       }
       set({ phase: 'ready', loadError: null, ...snapshot })
+    },
+
+    refresh: () => {
+      refreshAgain = true
+      refreshing ??= readAgain().finally(() => {
+        refreshing = null
+      })
+      return refreshing
     },
 
     subscribe: () => {
@@ -300,7 +374,11 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
       const offWindowState = bridge().onWindowState(({ fullScreen }) => {
         set({ fullScreen })
       })
+      const offStateChanged = bridge().onStateChanged(() => {
+        void get().refresh()
+      })
       return () => {
+        offStateChanged()
         offConnection()
         offCameras()
         offCameraState()
@@ -310,13 +388,13 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
       }
     },
 
-    setConsole: async (input) => fold(await bridge().setConsole(input)),
-    setSecret: async (input) => fold(await bridge().setSecret(input)),
-    clearSecret: async (input) => fold(await bridge().clearSecret(input)),
+    setConsole: (input) => mutate(() => bridge().setConsole(input)),
+    setSecret: (input) => mutate(() => bridge().setSecret(input)),
+    clearSecret: (input) => mutate(() => bridge().clearSecret(input)),
     checkCertificate: async (endpoint) => bridge().checkCertificate({ endpoint }),
-    acceptCertificate: async (input) => fold(await bridge().acceptCertificate(input)),
-    repinCertificate: async (input) => fold(await bridge().repinCertificate(input)),
-    connect: async () => fold(await bridge().connect()),
+    acceptCertificate: (input) => mutate(() => bridge().acceptCertificate(input)),
+    repinCertificate: (input) => mutate(() => bridge().repinCertificate(input)),
+    connect: () => mutate(() => bridge().connect()),
 
     testConnection: async () => {
       const result = await bridge().testConnection()
@@ -333,14 +411,15 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
 
     snapshot: async (input) => bridge().snapshot(input),
     cameraStreamQualities: async (cameraId) => bridge().cameraStreamQualities({ cameraId }),
-    setStreams: async (input) => fold(await bridge().setStreams(input)),
-    setViews: async (input) => fold(await bridge().setViews(input)),
-    setLastView: async (viewId, mode) => fold(await bridge().setLastView({ viewId, mode })),
-    setDefaultView: async (defaultViewId, mode) =>
-      fold(await bridge().setDefaultView({ defaultViewId, mode })),
-    setLaunchFullScreen: async (launchFullScreen) =>
-      fold(await bridge().setLaunchFullScreen({ launchFullScreen })),
-    setDoorLinks: async (input) => fold(await bridge().setDoorLinks(input)),
+    setStreams: (input) => mutate(() => bridge().setStreams(input)),
+    setViews: (input) => mutate(() => bridge().setViews(based(input, get().revisions?.views))),
+    setLastView: (viewId, mode) => mutate(() => bridge().setLastView({ viewId, mode })),
+    setDefaultView: (defaultViewId, mode) =>
+      mutate(() => bridge().setDefaultView({ defaultViewId, mode })),
+    setLaunchFullScreen: (launchFullScreen) =>
+      mutate(() => bridge().setLaunchFullScreen({ launchFullScreen })),
+    setDoorLinks: (input) =>
+      mutate(() => bridge().setDoorLinks(based(input, get().revisions?.doorLinks))),
     unlockDoor: async (input) => bridge().unlockDoor(input),
 
     watchDoors: async (watching) => {
@@ -390,13 +469,21 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
     // DOOR-3/4: passed straight through. Nothing here repeats, queues or times either call.
     doorAction: async (input) => bridge().doorAction(input),
     setDoorEmergency: async (input) => bridge().setDoorEmergency(input),
-    setAccessPolling: async (input) => fold(await bridge().setAccessPolling(input)),
-    setMode: async (mode) => fold(await bridge().setMode({ mode })),
-    saveRtspStream: async (input) => fold(await bridge().saveRtspStream(input)),
-    deleteRtspStream: async (id) => fold(await bridge().deleteRtspStream({ id })),
+    setAccessPolling: (input) => mutate(() => bridge().setAccessPolling(input)),
+    setMode: (mode) => mutate(() => bridge().setMode({ mode })),
+    saveRtspStream: (input) => mutate(() => bridge().saveRtspStream(input)),
+    deleteRtspStream: (id) => mutate(() => bridge().deleteRtspStream({ id })),
     setFullScreen: async (fullScreen) => bridge().setFullScreen({ fullScreen }),
   }
 })
+
+/**
+ * `input` with the revision it was built from. Read here because every caller builds it from the
+ * store's own list in the same turn, so the two always belong together.
+ */
+function based<T extends object>(input: T, base: string | undefined): T & { base?: string } {
+  return base === undefined ? input : { ...input, base }
+}
 
 /** The slice of the store that comes straight from main. Keeps `load` and `fold` in step. */
 function fromAppState(
@@ -410,6 +497,7 @@ function fromAppState(
   | 'secretsStored'
   | 'connection'
   | 'cameras'
+  | 'revisions'
 > {
   return {
     version: state.version,
@@ -419,6 +507,7 @@ function fromAppState(
     secretsStored: state.secretsStored,
     connection: state.connection,
     cameras: state.cameras,
+    revisions: state.revisions,
   }
 }
 

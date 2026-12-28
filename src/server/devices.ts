@@ -2,7 +2,8 @@
 // its SHA-256, which is enough to recognise it and useless to anyone who reads the file.
 //
 // Changes run one at a time and reach the disk before they are answered. The exception is a revoke:
-// it takes effect in memory first, because a full disk must not keep a lost iPad on the doors.
+// it takes effect in memory first, because a full disk must not keep a lost iPad on the doors. If it
+// cannot be saved it is tried again until it is: from the file, the device would be back at a restart.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, rename } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -18,6 +19,9 @@ export const DEVICES_FILE_NAME = 'devices.json'
 const VERSION = 1
 /** `lastSeenAt` is written at most this often per device: it is on a Raspberry Pi's SD card. */
 export const LAST_SEEN_EVERY_MS = 5 * 60 * 1000
+/** Between tries to save a revoke, doubling. */
+const FIRST_RETRY_MS = 2_000
+const MAX_RETRY_MS = 60_000
 
 const RecordSchema = z.object({
   id: DeviceIdSchema,
@@ -53,20 +57,29 @@ export interface DeviceStore {
   add(input: { name: string; role: DeviceRole }): Promise<{ device: DeviceRecord; token: string }>
   rename(id: string, name: string): Promise<void>
   setRole(id: string, role: DeviceRole): Promise<void>
-  /** `onGone` runs as soon as the device is unknown, before that is saved. */
-  revoke(id: string, onGone: () => void): Promise<void>
+  /**
+   * `onGone` runs as soon as the device is unknown, before that is saved. False when it could not be
+   * saved: the device is out, and saving is tried again. Doing it twice is fine.
+   */
+  revoke(id: string, onGone: () => void): Promise<boolean>
   /** Nothing to do for a device that was revoked meanwhile. */
   setLastView(id: string, mode: AppMode, viewId: string | null): Promise<void>
   /** The device was just heard from. Never throws and is not waited for. */
   touch(id: string): void
   /** Resolves when every change so far has been written or has failed. */
   settled(): Promise<void>
+  /** Before the process ends: one last try for a revoke that is not saved yet. Never rejects. */
+  close(): Promise<void>
 }
 
 export interface DeviceStoreOptions {
   readonly dataDir: string
   readonly log: ServerLog
+  /** The wall clock. */
   readonly now?: () => number
+  /** Milliseconds from any start, never set back or forward. */
+  readonly elapsed?: () => number
+  readonly firstRetryMs?: number
 }
 
 const sha256 = (text: string): Buffer => createHash('sha256').update(text, 'utf8').digest()
@@ -78,12 +91,21 @@ const LAST_EDITOR =
 export async function openDeviceStore(options: DeviceStoreOptions): Promise<DeviceStore> {
   const { log } = options
   const now = options.now ?? Date.now
+  const elapsed = options.elapsed ?? (() => performance.now())
+  const firstRetryMs = options.firstRetryMs ?? FIRST_RETRY_MS
   const path = join(options.dataDir, DEVICES_FILE_NAME)
 
   let devices: readonly DeviceRecord[] = await load(path, log, now)
   let queue: Promise<unknown> = Promise.resolve()
-  /** When a `lastSeenAt` write was last tried, so a failing disk is not tried on every request. */
+  /** When a `lastSeenAt` write was last tried (by `elapsed`), whether or not it worked. */
   const touched = new Map<string, number>()
+  /** Every device revoked in this run. */
+  const revoked = new Set<string>()
+  /** `devices` lacks a revoked device that the file still has. */
+  let unsaved = false
+  let retry: NodeJS.Timeout | undefined
+  let retryMs = firstRetryMs
+  let closed = false
 
   const serialize = <T>(task: () => Promise<T>): Promise<T> => {
     const run = queue.then(task, task)
@@ -95,6 +117,33 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
     await mkdir(dirname(path), { recursive: true, mode: 0o700 })
     const text = `${JSON.stringify({ version: VERSION, devices: next }, null, 2)}\n`
     await writeFileAtomic(path, text, 0o600)
+    // Every write is of the whole list, so any one that works saves the revokes too.
+    unsaved = false
+    retryMs = firstRetryMs
+    clearTimeout(retry)
+  }
+
+  /** Only inside `serialize`. */
+  async function saveRevoke(): Promise<boolean> {
+    try {
+      await write(devices)
+      return true
+    } catch (err) {
+      log.error(
+        `[devices] a removed device is still in ${path}, because that could not be saved: ` +
+          `${errorText(err)}. It would be paired again after a restart.`,
+      )
+      clearTimeout(retry)
+      if (closed) return false
+      retry = setTimeout(() => {
+        void serialize(async () => {
+          if (unsaved && !closed) await saveRevoke()
+        })
+      }, retryMs)
+      retry.unref()
+      retryMs = Math.min(retryMs * 2, MAX_RETRY_MS)
+      return false
+    }
   }
 
   const find = (id: string): DeviceRecord | null => devices.find((d) => d.id === id) ?? null
@@ -141,6 +190,7 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
         const next = [...devices, device]
         await write(next)
         devices = next
+        touched.set(device.id, elapsed())
         return { device, token }
       }),
     rename: (id, name) =>
@@ -157,11 +207,15 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
       }),
     revoke: (id, onGone) =>
       serialize(async () => {
-        requireAnotherEditor(require(id))
-        devices = devices.filter((d) => d.id !== id)
-        touched.delete(id)
-        onGone()
-        await write(devices)
+        if (!revoked.has(id)) {
+          requireAnotherEditor(require(id))
+          devices = devices.filter((d) => d.id !== id)
+          touched.delete(id)
+          revoked.add(id)
+          unsaved = true
+          onGone()
+        }
+        return !unsaved || (await saveRevoke())
       }),
     setLastView: (id, mode, viewId) =>
       serialize(async () => {
@@ -170,13 +224,11 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
         await replace(id, { lastViews: { ...device.lastViews, [mode]: viewId } })
       }),
     touch(id) {
-      const device = find(id)
-      if (device === null) return
+      if (find(id) === null) return
+      const last = touched.get(id)
+      if (last !== undefined && elapsed() - last < LAST_SEEN_EVERY_MS) return
+      touched.set(id, elapsed())
       const at = now()
-      const last = Math.max(device.lastSeenAt, touched.get(id) ?? 0)
-      // `abs`: a clock that was set back must not stop the updates until it has caught up.
-      if (Math.abs(at - last) < LAST_SEEN_EVERY_MS) return
-      touched.set(id, at)
       serialize(async () => {
         if (find(id) !== null) await replace(id, { lastSeenAt: at })
       }).catch((err: unknown) => {
@@ -186,6 +238,12 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
     settled: async () => {
       await queue
     },
+    close: () =>
+      serialize(async () => {
+        closed = true
+        clearTimeout(retry)
+        if (unsaved) await saveRevoke()
+      }),
   }
 }
 

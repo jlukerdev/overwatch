@@ -21,9 +21,11 @@
 // What the button then draws from the watched state is ./doorState.
 import type { AppMode, DoorLinks } from '@shared/models'
 import { parseCameraRef } from '@shared/cameraRef'
+import { doorsAvailable } from '../../state/access'
 
 /**
- * Whether Access counts as on for the Live wall (header): saved as on, in Protect mode. `undefined`
+ * Whether Access counts as on for the Live wall (header): saved as on, in Protect mode, on a host
+ * that has doors (state/access.ts). `undefined`
  * settings (not loaded yet) are off.
  */
 export function accessActive(
@@ -32,7 +34,7 @@ export function accessActive(
     | null
     | undefined,
 ): boolean {
-  return settings?.mode === 'protect' && settings.console.accessEnabled
+  return doorsAvailable() && settings?.mode === 'protect' && settings.console.accessEnabled
 }
 
 /** The door linked to the camera behind `cameraRef`, or `null` when there is none or Access is off. */

@@ -54,6 +54,7 @@ export async function startHarness(options: { gateway?: () => Gateway | null } =
 
   const clock = { offset: 0 }
   const now = (): number => Date.now() + clock.offset
+  const elapsed = (): number => performance.now() + clock.offset
   const log = testLog()
   const crypto = createKeyCrypto(TEST_KEY)
   const core = createCore({
@@ -67,8 +68,8 @@ export async function startHarness(options: { gateway?: () => Gateway | null } =
   })
   await core.start()
   const certificates = await openCertificates({ dataDir, hosts: [HOST], crypto, log })
-  const devices = await openDeviceStore({ dataDir, log, now })
-  const pairing = createPairing({ dataDir, log, now })
+  const devices = await openDeviceStore({ dataDir, log, now, elapsed })
+  const pairing = createPairing({ dataDir, log, now, elapsed })
   const server = createHttpServer({
     core: {
       connection: () => core.connection(),

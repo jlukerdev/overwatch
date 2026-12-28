@@ -1,4 +1,6 @@
 // F2.0.0-2: the server's HTTPS side, from outside: who gets in, what each role may do, what is served.
+import { mkdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import { IPC, type AppState } from '@shared/ipc'
 import { API_PATHS, DEVICE_CALLS, type Device, type PairingCode } from '@shared/server'
 import { ViewSchema, type View } from '@shared/models'
@@ -103,8 +105,9 @@ describe('with one server', () => {
       callNames.filter((name) => CALL_POLICY[name] === policy)
 
     it('a View-only device is refused every Editor call', async () => {
-      expect(of('editor')).toHaveLength(17)
-      for (const name of of('editor')) {
+      const names = [...of('editor'), ...of('editorOnly')]
+      expect(names).toHaveLength(17)
+      for (const name of names) {
         expect(errorOf(await call(name, {}, viewer.cookie))).toMatchObject({
           kind: 'disabled',
           message: 'Only an Editor device can change this.',
@@ -297,12 +300,97 @@ describe('with its own server', () => {
 
     expect(valueOf<Device[]>(await device(DEVICE_CALLS.revoke.path, { id }))).toHaveLength(2)
     expect((await h.post(DEVICE_CALLS.list.path, {}, viewer.cookie)).status).toBe(401)
-    expect(errorOf(await device(DEVICE_CALLS.revoke.path, { id })).kind).toBe('not-found')
+    // Pressed twice, or by two Editors: it is gone either way.
+    expect(valueOf<Device[]>(await device(DEVICE_CALLS.revoke.path, { id }))).toHaveLength(2)
+    const unknown = { id: '00000000-0000-4000-8000-000000000001' }
+    expect(errorOf(await device(DEVICE_CALLS.revoke.path, unknown)).kind).toBe('not-found')
 
     const last = await device(DEVICE_CALLS.revoke.path, { id: editor.device.id })
     expect(errorOf(last).message).toMatch(/only Editor/)
     const demoted = { id: editor.device.id, role: 'viewer' }
     expect(errorOf(await device(DEVICE_CALLS.setRole.path, demoted)).message).toMatch(/only Editor/)
+  })
+
+  it('says that a device is removed but not saved, and does not forget it', async () => {
+    const editor = await h.pair('editor')
+    const viewer = await h.pair('viewer')
+    const revoke = (): Promise<Reply> =>
+      h.post(DEVICE_CALLS.revoke.path, { id: viewer.device.id }, editor.cookie)
+    const file = join(h.dataDir, 'devices.json')
+    await rm(file)
+    await mkdir(join(file, 'in the way'), { recursive: true })
+    for (let i = 0; i < 2; i += 1) {
+      const reply = await revoke()
+      expect(reply.status).toBe(500)
+      expect(errorOf(reply).message).toMatch(/is removed.*could not be saved yet/)
+    }
+    expect((await h.post(DEVICE_CALLS.list.path, {}, viewer.cookie)).status).toBe(401)
+    await rm(file, { recursive: true })
+    expect(valueOf<Device[]>(await revoke())).toHaveLength(1)
+  })
+
+  describe('a save made from an old list', () => {
+    const view = (id: string): View =>
+      ViewSchema.parse({ id, name: id, cols: 1, rows: 1, cells: [{ col: 0, row: 0 }] })
+    let editors: [Paired, Paired]
+    beforeEach(async () => {
+      editors = [await h.pair('editor', 'one'), await h.pair('editor', 'two')]
+    })
+    const call = (name: CallName, payload: unknown, who = editors[0]): Promise<Reply> =>
+      h.post(API_PATHS.call, { channel: IPC[name].channel, payload }, who.cookie)
+    const state = async (): Promise<AppState> =>
+      valueOf<AppState>(await call('getState', undefined))
+    const setViews = (id: string, base?: string, who = editors[0]): Promise<Reply> =>
+      call('setViews', { views: [view(id)], lastViewId: id, mode: 'protect', base }, who)
+
+    it('is refused for the Views, also without a base and from two devices at once', async () => {
+      const { revisions } = await state()
+      expect(errorOf(await setViews('x'))).toMatchObject({
+        kind: 'bad-request',
+        message: 'The Views were changed on another device, so this was not saved. Try again.',
+      })
+      const both = await Promise.all([
+        setViews('a', revisions?.views, editors[0]),
+        setViews('b', revisions?.views, editors[1]),
+      ])
+      expect(both.filter((reply) => reply.json.ok)).toHaveLength(1)
+      const winner = both.find((reply) => reply.json.ok)
+      if (winner === undefined) throw new Error('nobody won')
+      const now = await state()
+      expect(now.settings.views).toEqual(valueOf<AppState>(winner).settings.views)
+      expect(now.revisions).toEqual(valueOf<AppState>(winner).revisions)
+      expect(now.revisions?.views).not.toBe(revisions?.views)
+      expect(now.revisions?.doorLinks).toBe(revisions?.doorLinks)
+      // Which View is open is each device's own, and no change of the list.
+      await call('setLastView', { viewId: now.settings.views[0]?.id, mode: 'protect' }, editors[1])
+      expect((await setViews('c', now.revisions?.views)).json.ok).toBe(true)
+    })
+
+    it('is refused for the door links', async () => {
+      const { revisions } = await state()
+      const save = (door: string, base?: string): Promise<Reply> =>
+        call('setDoorLinks', { links: { cam1: door }, base })
+      const both = await Promise.all([
+        save('d1', revisions?.doorLinks),
+        save('d2', revisions?.doorLinks),
+        save('d3'),
+      ])
+      expect(both.map((reply) => reply.json.ok)).toEqual([true, false, false])
+      expect(errorOf(both[1]).message).toBe(
+        'The door links were changed on another device, so this was not saved. Try again.',
+      )
+      expect((await state()).settings.doorLinks).toEqual({ cam1: 'd1' })
+    })
+
+    it('follows the mode: each has its own Views', async () => {
+      const before = await state()
+      const saved = valueOf<AppState>(await setViews('a', before.revisions?.views))
+      const rtsp = valueOf<AppState>(await call('setMode', { mode: 'rtsp' }))
+      expect(rtsp.revisions?.views).toBe(before.revisions?.views)
+      expect(errorOf(await setViews('b', rtsp.revisions?.views)).message).toMatch(/mode/)
+      const back = valueOf<AppState>(await call('setMode', { mode: 'protect' }))
+      expect(back.revisions).toEqual(saved.revisions)
+    })
   })
 
   it("keeps each device's last View to itself and out of the shared config", async () => {
@@ -319,7 +407,8 @@ describe('with its own server', () => {
       ViewSchema.parse({ id, name: id, cols: 1, rows: 1, cells: [{ col: 0, row: 0 }] })
 
     const views = ['a', 'b', 'c'].map(view)
-    const saved = await call('setViews', { views, lastViewId: 'c', mode: 'protect' }, editor)
+    const base = (await call('getState', undefined, editor)).revisions?.views
+    const saved = await call('setViews', { views, lastViewId: 'c', mode: 'protect', base }, editor)
     expect(saved.settings.lastViewId).toBe('c')
     expect([await seen(editor), await seen(viewer), shared()]).toEqual(['c', 'a', 'a'])
 
@@ -328,7 +417,8 @@ describe('with its own server', () => {
     expect([await seen(editor), await seen(viewer), shared()]).toEqual(['c', 'b', 'a'])
 
     // Its View is deleted: back to the shared one.
-    await call('setViews', { views: views.slice(0, 1), lastViewId: 'a', mode: 'protect' }, editor)
+    const rest = { views: views.slice(0, 1), lastViewId: 'a', mode: 'protect' }
+    await call('setViews', { ...rest, base: saved.revisions?.views }, editor)
     expect(await seen(viewer)).toBe('a')
 
     const refuse = (payload: unknown): Promise<Reply> =>

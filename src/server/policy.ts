@@ -5,8 +5,12 @@ import type { DeviceRole } from '@shared/server'
 
 export type CallName = keyof typeof IPC
 
-/** `browser`: the page answers it itself. `doors`: for everyone, but not before F2.0.0-5. */
-type CallPolicy = 'everyone' | 'editor' | 'browser' | 'doors'
+/**
+ * `editor`: an Editor's change, which the other pages are told about (`changesState`). `editorOnly`: an
+ * Editor's call that changes nothing they show. `browser`: the page answers it itself. `doors`: for
+ * everyone, but not before F2.0.0-5.
+ */
+type CallPolicy = 'everyone' | 'editor' | 'editorOnly' | 'browser' | 'doors'
 
 export const CALL_POLICY: Readonly<Record<CallName, CallPolicy>> = {
   getState: 'everyone',
@@ -18,11 +22,12 @@ export const CALL_POLICY: Readonly<Record<CallName, CallPolicy>> = {
   setConsole: 'editor',
   setSecret: 'editor',
   clearSecret: 'editor',
-  checkCertificate: 'editor',
+  checkCertificate: 'editorOnly',
   acceptCertificate: 'editor',
   repinCertificate: 'editor',
-  testConnection: 'editor',
-  connect: 'editor',
+  testConnection: 'editorOnly',
+  // Its outcome is the connection status, which has its own event.
+  connect: 'editorOnly',
   setViews: 'editor',
   setDefaultView: 'editor',
   setMode: 'editor',
@@ -48,6 +53,7 @@ export const EVENT_POLICY: Readonly<Record<keyof typeof IPC_EVENTS, boolean>> = 
   cameraEvent: true,
   streamRuntime: true,
   recover: true,
+  stateChanged: true,
   // F2.0.0-5.
   doorStates: false,
   doorsScreen: false,
@@ -73,6 +79,12 @@ export function isEventSent(channel: string): boolean {
   return SENT_EVENTS.has(channel)
 }
 
+/** After this call succeeded, a page that shows the state shows an old one. */
+export function changesState(channel: string): boolean {
+  const name = callName(channel)
+  return name !== null && CALL_POLICY[name] === 'editor'
+}
+
 export function editorsOnly(): IpcResult<never> {
   return ipcFail('disabled', 'Only an Editor device can change this.')
 }
@@ -83,6 +95,7 @@ export function refuseCall(name: CallName, role: DeviceRole): IpcResult<never> |
     case 'everyone':
       return null
     case 'editor':
+    case 'editorOnly':
       return role === 'editor' ? null : editorsOnly()
     case 'browser':
       return ipcFail('disabled', 'This is handled by the browser, not by the server.')

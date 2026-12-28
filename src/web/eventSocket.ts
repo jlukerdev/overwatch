@@ -5,13 +5,19 @@
 //  - `wake()` retries at once: the network came back, or the page became visible again.
 //  - An attempt that never opened is reported (`onFailed`), because a refused upgrade looks the same
 //    as a dead network here: the caller asks the server whether this device is still paired.
+//  - The server says something at least every HEARTBEAT_MS, so a socket silent for longer than
+//    SILENCE_LIMIT_MS died without closing (an iPad that changed networks) and is replaced.
 //  - SESSION_ENDED_CLOSE ends it for good.
-import { SESSION_ENDED_CLOSE } from '@shared/server'
+import { HEARTBEAT_MS, SESSION_ENDED_CLOSE } from '@shared/server'
 
 export const RECONNECT_MIN_MS = 1000
 export const RECONNECT_MAX_MS = 15_000
 /** A handshake still unanswered after this is a failed attempt. */
 export const CONNECT_TIMEOUT_MS = 10_000
+
+export const SILENCE_LIMIT_MS = 2.5 * HEARTBEAT_MS
+/** Open for this long, a connection counts as working (`onSteady`). */
+export const STEADY_MS = 10_000
 
 export function reconnectDelayMs(failures: number): number {
   return Math.min(RECONNECT_MIN_MS * 2 ** failures, RECONNECT_MAX_MS)
@@ -29,16 +35,20 @@ export interface EventSocketDeps {
   readonly open: () => SocketLike
   readonly setTimer: (run: () => void, ms: number) => unknown
   readonly clearTimer: (timer: unknown) => void
+  /** A clock that never jumps, in ms. */
+  readonly now: () => number
   readonly onMessage: (data: unknown) => void
   /** `reopened` is false only for the page's first connection. */
   readonly onOpen: (reopened: boolean) => void
+  /** A connection has stayed open for STEADY_MS. Once per page. */
+  readonly onSteady: () => void
   readonly onFailed: () => void
   readonly onSessionEnded: () => void
 }
 
 export interface EventSocket {
   start(): void
-  /** Connect now if not connected. `replace` also drops an open socket (the network changed). */
+  /** Connect now if not connected, or silent too long. `replace` drops a good socket as well. */
   wake(replace: boolean): void
   stop(): void
 }
@@ -47,6 +57,8 @@ export function createEventSocket(deps: EventSocketDeps): EventSocket {
   let socket: SocketLike | null = null
   let isOpen = false
   let everOpened = false
+  let steady = false
+  let heardAt = 0
   let failures = 0
   let timer: unknown = null
   let stopped = false
@@ -85,20 +97,41 @@ export function createEventSocket(deps: EventSocketDeps): EventSocket {
     if (!wasOpen) deps.onFailed()
   }
 
+  const silentTooLong = (): boolean => isOpen && deps.now() - heardAt >= SILENCE_LIMIT_MS
+
+  const reconnect = (): void => {
+    drop()
+    failures = 0
+    connect()
+  }
+
+  const watch = (ms: number): void => {
+    schedule(() => {
+      if (!steady) {
+        steady = true
+        deps.onSteady()
+      }
+      if (silentTooLong()) reconnect()
+      else watch(SILENCE_LIMIT_MS - (deps.now() - heardAt))
+    }, ms)
+  }
+
   function connect(): void {
     if (stopped || socket !== null) return
     const next = deps.open()
     socket = next
     schedule(lost, CONNECT_TIMEOUT_MS)
     next.onopen = () => {
-      clearTimer()
       isOpen = true
+      heardAt = deps.now()
+      watch(STEADY_MS)
       failures = 0
       const reopened = everOpened
       everOpened = true
       deps.onOpen(reopened)
     }
     next.onmessage = (event) => {
+      heardAt = deps.now()
       deps.onMessage(event.data)
     }
     next.onclose = (event) => {
@@ -119,10 +152,8 @@ export function createEventSocket(deps: EventSocketDeps): EventSocket {
   return {
     start: connect,
     wake: (replace) => {
-      if (stopped || (socket !== null && !replace)) return
-      drop()
-      failures = 0
-      connect()
+      if (stopped || (socket !== null && !replace && !silentTooLong())) return
+      reconnect()
     },
     stop,
   }

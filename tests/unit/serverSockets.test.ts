@@ -3,8 +3,14 @@
 import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage } from 'node:http'
 import { Socket, type AddressInfo } from 'node:net'
-import { IPC_EVENTS } from '@shared/ipc'
-import { API_PATHS, DEVICE_CALLS, SESSION_ENDED_CLOSE } from '@shared/server'
+import { IPC, IPC_EVENTS } from '@shared/ipc'
+import {
+  API_PATHS,
+  DEVICE_CALLS,
+  HEARTBEAT_CHANNEL,
+  HEARTBEAT_MS,
+  SESSION_ENDED_CLOSE,
+} from '@shared/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket, WebSocketServer } from 'ws'
 import { createConnections } from '../../src/server/connections'
@@ -296,10 +302,11 @@ describe('events', () => {
   it('starts with the state, then sends what the core emits, but nothing about doors', async () => {
     const page = h.open(API_PATHS.events, viewer.cookie)
     await vi.waitFor(() => {
-      expect(page.received).toHaveLength(3)
+      expect(page.received).toHaveLength(4)
     })
     const channels = page.received.map((text) => (JSON.parse(text) as { channel: string }).channel)
     expect(channels).toEqual([
+      HEARTBEAT_CHANNEL,
       IPC_EVENTS.connection.channel,
       IPC_EVENTS.cameras.channel,
       IPC_EVENTS.streamRuntime.channel,
@@ -309,11 +316,41 @@ describe('events', () => {
     h.server.broadcast('vp:event/unknown', {})
     h.server.broadcast(IPC_EVENTS.recover.channel, { reason: 'resume' })
     await vi.waitFor(() => {
-      expect(page.received).toHaveLength(4)
+      expect(page.received).toHaveLength(5)
     })
-    expect(JSON.parse(page.received[3] ?? '')).toEqual({
+    expect(JSON.parse(page.received[4] ?? '')).toEqual({
       channel: IPC_EVENTS.recover.channel,
       payload: { reason: 'resume' },
+    })
+  })
+
+  it("tells every page about an Editor's change, and of nothing else", async () => {
+    const page = h.open(API_PATHS.events, viewer.cookie)
+    await vi.waitFor(() => {
+      expect(page.received).toHaveLength(4)
+    })
+    const call = (name: keyof typeof IPC, payload: unknown, who = editor) =>
+      h.post(API_PATHS.call, { channel: IPC[name].channel, payload }, who.cookie)
+    const told = (): number =>
+      page.received.filter((text) => text.includes(IPC_EVENTS.stateChanged.channel)).length
+    const secret = { key: 'protectApiKey', value: 'NEVER-SHOW-THIS' }
+
+    await call('getState', undefined)
+    await call('testConnection', undefined)
+    await call('setLastView', { viewId: null, mode: 'protect' }, viewer)
+    expect((await call('setSecret', secret, viewer)).json.ok).toBe(false)
+    expect((await call('setLaunchFullScreen', { value: 'x' })).json.ok).toBe(false)
+    expect((await call('setSecret', secret)).json.ok).toBe(true)
+    await vi.waitFor(() => {
+      expect(told()).toBe(1)
+    })
+    expect(page.received.join()).toContain(
+      JSON.stringify({ channel: IPC_EVENTS.stateChanged.channel, payload: null }),
+    )
+    expect(page.received.join()).not.toContain('NEVER-SHOW-THIS')
+    expect((await call('setMode', { mode: 'rtsp' })).json.ok).toBe(true)
+    await vi.waitFor(() => {
+      expect(told()).toBe(2)
     })
   })
 
@@ -345,6 +382,7 @@ describe('events', () => {
       greeting: () => [],
       onAlive: () => undefined,
       pingEveryMs: 100,
+      heartbeatMs: 50,
       maxBacklogBytes: 64 * 1024,
     })
     const server = createServer()
@@ -362,6 +400,13 @@ describe('events', () => {
       expect(hub.isOnline('/dead')).toBe(false)
     })
     expect(hub.isOnline('/alive')).toBe(true)
+    expect(HEARTBEAT_MS).toBe(10_000)
+    const beats: string[] = []
+    alive.on('message', (data: Buffer) => beats.push(data.toString('utf8')))
+    await vi.waitFor(() => {
+      expect(beats.length).toBeGreaterThan(1)
+    })
+    expect(new Set(beats)).toEqual(new Set([`{"channel":"${HEARTBEAT_CHANNEL}","payload":null}`]))
 
     alive.pause()
     const payload = 'x'.repeat(8 * 1024 * 1024)

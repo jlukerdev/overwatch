@@ -166,7 +166,7 @@ describe('the certificates', () => {
 describe('renewal', () => {
   it('keeps everything while nothing is due, also over a restart', async () => {
     const first = await open()
-    expect(await first.renew()).toBe(false)
+    expect(await first.renew('settled')).toBe(false)
     const second = await open(HOSTS, 300 * DAY)
     expect(second.server()).toEqual(first.server())
     expect(second.authority().fingerprint256).toBe(first.authority().fingerprint256)
@@ -183,7 +183,7 @@ describe('renewal', () => {
     })
     const before = { ...certificates.server(), ca: certificates.authority().fingerprint256 }
     at = 370 * DAY
-    expect(await certificates.renew()).toBe(true)
+    expect(await certificates.renew('settled')).toBe(true)
     expect(certificates.server().cert).not.toBe(before.cert)
     expect(certificates.authority().fingerprint256).toBe(before.ca)
     expect(log.lines.join()).not.toMatch(/EVERY DEVICE/)
@@ -205,10 +205,78 @@ describe('renewal', () => {
     expect(log.lines.join()).toMatch(/OVERWATCH_HOSTS.*EVERY DEVICE/)
   })
 
-  it('replaces an authority that is about to expire', async () => {
-    const first = await open()
+  it('replaces an authority that is about to expire, once the clock is known to be steady', async () => {
+    const before = (await open()).authority().fingerprint256
     const second = await open(HOSTS, 3630 * DAY)
-    expect(second.authority().fingerprint256).not.toBe(first.authority().fingerprint256)
+    expect(second.authority().fingerprint256).toBe(before)
+    await second.renew('jumped')
+    expect(second.authority().fingerprint256).toBe(before)
+    expect(await second.renew('settled')).toBe(true)
+    expect(second.authority().fingerprint256).not.toBe(before)
+  })
+
+  describe('with a clock that is wrong', () => {
+    let at: number
+    const openAt = (days: number): Promise<Certificates> => {
+      at = days * DAY
+      return openCertificates({
+        dataDir,
+        hosts: HOSTS,
+        crypto: createKeyCrypto(TEST_KEY),
+        log,
+        now: () => Date.now() + at,
+      })
+    }
+    const pair = (c: Certificates): string[] => [c.server().cert, c.authority().fingerprint256]
+    const isValidNow = (cert: X509Certificate): boolean =>
+      cert.validFromDate.getTime() <= Date.now() && cert.validToDate.getTime() > Date.now()
+
+    it.each([-20, -300, -20_000])('keeps good ones while it is %i days behind', async (days) => {
+      const good = pair(await openAt(0))
+      const again = await openAt(days)
+      expect(pair(again)).toEqual(good)
+      expect(await again.renew('settled')).toBe(false)
+      expect(log.lines.join()).toMatch(/Set the clock/)
+      at = 0
+      expect(await again.renew('jumped')).toBe(false)
+      expect(pair(again)).toEqual(good)
+    })
+
+    it('keeps the authority while it is years ahead, and repairs the leaf after', async () => {
+      const [, authority] = pair(await openAt(0))
+      const ahead = await openAt(5000)
+      expect(pair(ahead)[1]).toBe(authority)
+      at = 0
+      expect(await ahead.renew('jumped')).toBe(true)
+      expect(pair(ahead)[1]).toBe(authority)
+      expect(isValidNow(leafOf(ahead))).toBe(true)
+    })
+
+    it.each([100, -100_00])('replaces new ones made %i days off, when it jumps', async (days) => {
+      const certificates = await openAt(days)
+      at = 0
+      expect(await certificates.renew('jumped')).toBe(true)
+      expect(isValidNow(leafOf(certificates))).toBe(true)
+      expect(isValidNow(caOf(certificates))).toBe(true)
+      expect(leafOf(certificates).verify(caOf(certificates).publicKey)).toBe(true)
+      expect(await certificates.renew('settled')).toBe(false)
+    })
+
+    it('replaces a leaf that an earlier run made while it was ahead', async () => {
+      await openAt(0)
+      await openAt(380)
+      const now = await openAt(0)
+      expect(isValidNow(leafOf(now))).toBe(false)
+      expect(await now.renew('settled')).toBe(true)
+      expect(isValidNow(leafOf(now))).toBe(true)
+    })
+
+    it('renews one at a time', async () => {
+      const certificates = await openAt(100)
+      at = 0
+      const both = [certificates.renew('jumped'), certificates.renew('settled')]
+      expect(await Promise.all(both)).toEqual([true, false])
+    })
   })
 
   it('recovers from a leaf and key that do not belong together', async () => {

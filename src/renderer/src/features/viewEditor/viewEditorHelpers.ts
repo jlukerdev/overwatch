@@ -5,6 +5,7 @@
 // and editorPanel.test.ts), per CLAUDE.md's "keep logic that has no UI pure and unit-tested", and the
 // components stay thin.
 import type { View } from '@shared/models'
+import type { ViewUpdate } from '../../state/viewsStore'
 import { isDraftDirty } from './editorModel'
 
 /** The `DataTransfer` type a palette entry carries: a camera ref (`<id>` or `<id>:package`). */
@@ -47,15 +48,30 @@ export function startDraft(saved: View): DraftState {
  *    by reference and skip a render).
  *  - The draft was clean against the old `base`, or already equals the new `saved` (a save that has
  *    just landed): the draft becomes `saved`.
- *  - Otherwise the user has unsaved changes and the stored View changed under them: the draft is
- *    kept, `base` moves on, and the draft now counts as dirty against what is stored.
+ *  - `saved` says what `base` said: only the object is new.
+ *  - Otherwise another device changed the View under unsaved changes. The state stays as it is, `base`
+ *    included: that is what makes {@link saveOver} refuse, rather than undo the other change.
  */
 export function syncDraft(state: DraftState, saved: View): DraftState {
   if (state.base === saved) return state
   if (!isDraftDirty(state.base, state.draft) || !isDraftDirty(saved, state.draft)) {
     return startDraft(saved)
   }
-  return { base: saved, draft: state.draft }
+  return isDraftDirty(state.base, saved) ? state : { base: saved, draft: state.draft }
+}
+
+// Short: the save bar cuts a long line off at iPad width, where there is no tooltip either.
+export const VIEW_CHANGED_ELSEWHERE = 'Changed on another device. Discard to see its version.'
+export const VIEW_DELETED_ELSEWHERE = 'Deleted on another device, so it can’t be saved.'
+
+/**
+ * The editor's Save, as `viewsActions.updateView`'s updater: `next`, unless the View stored by then is
+ * no longer the one the draft was started from. Only this View counts. A change to any other View is
+ * kept, because the list being saved is built from the stored one.
+ */
+export function saveOver(base: View, next: View): (stored: View) => ViewUpdate {
+  return (stored) =>
+    isDraftDirty(base, stored) ? { ok: false, reason: VIEW_CHANGED_ELSEWHERE } : next
 }
 
 /**

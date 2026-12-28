@@ -2,10 +2,11 @@
 // `/api/call`, pushes come from the one `/api/events` socket. What Electron's window did is answered
 // here: full screen (./fullScreen.ts) and "a View is on screen".
 //
-// **After a gap.** The server greets every connection with its status, inventory and go2rtc state, so
-// nothing lost while the socket was down has to be asked for. A reopen also emits `recover`, so
-// players retry now instead of waiting out their backoff (NFR-7), and asks who this device is: its
-// role may have changed, or its pairing ended.
+// **After a gap.** The server greets every connection with its status, inventory and go2rtc state.
+// Settings changes sent while there was no connection are lost, so every open also emits
+// `stateChanged`, which makes the app read them again. A reopen emits `recover` too, so players retry
+// now instead of waiting out their backoff (NFR-7), and asks who this device is: its role may have
+// changed, or its pairing ended.
 import {
   IPC,
   IPC_EVENTS,
@@ -15,7 +16,13 @@ import {
   SetFullScreenInputSchema,
   type PowerState,
 } from '@shared/ipc'
-import { API_PATHS, EventMessageSchema, SessionInfoSchema, type SessionInfo } from '@shared/server'
+import {
+  API_PATHS,
+  EventMessageSchema,
+  HEARTBEAT_CHANNEL,
+  SessionInfoSchema,
+  type SessionInfo,
+} from '@shared/server'
 import { wireParse } from '@shared/wire'
 import { createEventSocket, type SocketLike } from './eventSocket'
 import type { FullScreen } from './fullScreen'
@@ -29,7 +36,10 @@ export interface WebTransportDeps {
   readonly openSocket: () => SocketLike
   readonly setTimer: (run: () => void, ms: number) => unknown
   readonly clearTimer: (timer: unknown) => void
+  readonly now: () => number
   readonly fullScreen: FullScreen
+  /** The page has a working connection (./eventSocket.ts). Once. */
+  readonly onSteady: () => void
   /** This page no longer matches the server: not paired any more, or paired as something else. */
   readonly onSessionChanged: () => void
 }
@@ -100,6 +110,7 @@ export function createWebTransport(deps: WebTransportDeps): WebTransport {
       console.error('[events] a message that is not an event was dropped')
       return
     }
+    if (message.data.channel === HEARTBEAT_CHANNEL) return
     emit(message.data.channel, message.data.payload)
   }
 
@@ -107,8 +118,11 @@ export function createWebTransport(deps: WebTransportDeps): WebTransport {
     open: deps.openSocket,
     setTimer: deps.setTimer,
     clearTimer: deps.clearTimer,
+    now: deps.now,
+    onSteady: deps.onSteady,
     onMessage,
     onOpen: (reopened) => {
+      emit(IPC_EVENTS.stateChanged.channel, null)
       if (!reopened) return
       emit(IPC_EVENTS.recover.channel, { reason: 'network' })
       void checkSession()

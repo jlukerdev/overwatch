@@ -5,6 +5,10 @@
 // Codes are compared as hashes, in constant time. Those made by an Editor (and the first setup code)
 // live in memory. The `setup-code` command is another process, so it leaves its code's hash in
 // `<data>/setup-code.json`, which only someone with access to the host can write.
+//
+// The times in memory are on a clock that cannot be set: the first setup code is printed while a
+// Raspberry Pi may still be waiting for the right date, and must work before and after. Only the file
+// needs the wall clock, the one thing two processes share.
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -42,10 +46,6 @@ function newCode(): string {
   return code
 }
 
-const isLive = (expiresAt: number, now: number): boolean =>
-  // Also not from the far future: a clock set back must not make a code last for days.
-  expiresAt > now && expiresAt <= now + CODE_LIFETIME_MS
-
 export type Redeemed =
   | { readonly ok: true; readonly role: DeviceRole }
   | { readonly ok: false; readonly locked: boolean }
@@ -59,12 +59,16 @@ export interface Pairing {
 export interface PairingOptions {
   readonly dataDir: string
   readonly log: ServerLog
+  /** The wall clock. */
   readonly now?: () => number
+  /** Milliseconds from any start, never set back or forward. */
+  readonly elapsed?: () => number
 }
 
 export function createPairing(options: PairingOptions): Pairing {
   const now = options.now ?? Date.now
-  let open: { hash: Buffer; role: DeviceRole; expiresAt: number }[] = []
+  const elapsed = options.elapsed ?? (() => performance.now())
+  let open: { hash: Buffer; role: DeviceRole; until: number }[] = []
   /** When each recent attempt was made that has not (yet) turned out right. */
   let attempts: number[] = []
   /** One at a time: two overlapping deletes of one file can both succeed (seen on macOS). */
@@ -73,17 +77,16 @@ export function createPairing(options: PairingOptions): Pairing {
   return {
     createCode(role) {
       const code = newCode()
-      const expiresAt = now() + CODE_LIFETIME_MS
       open = [
-        ...open.filter((c) => isLive(c.expiresAt, now())),
-        { hash: sha256(code), role, expiresAt },
+        ...open.filter((c) => c.until > elapsed()),
+        { hash: sha256(code), role, until: elapsed() + CODE_LIFETIME_MS },
       ]
       open = open.slice(-MAX_OPEN_CODES)
-      return { code: formatPairingCode(code), role, expiresAt }
+      return { code: formatPairingCode(code), role, expiresInMs: CODE_LIFETIME_MS }
     },
     async redeem(code) {
-      const at = now()
-      attempts = attempts.filter((time) => Math.abs(at - time) < ATTEMPT_WINDOW_MS)
+      const at = elapsed()
+      attempts = attempts.filter((time) => at - time < ATTEMPT_WINDOW_MS)
       if (attempts.length >= MAX_FAILED_ATTEMPTS) return { ok: false, locked: true }
       // Counted before anything is awaited, so a burst of requests cannot slip under the limit.
       attempts.push(at)
@@ -96,13 +99,13 @@ export function createPairing(options: PairingOptions): Pairing {
       }
 
       const hash = sha256(code)
-      open = open.filter((c) => isLive(c.expiresAt, at))
+      open = open.filter((c) => c.until > at)
       const match = open.find((c) => timingSafeEqual(c.hash, hash))
       if (match !== undefined) {
         open = open.filter((c) => c !== match)
         return succeed(match.role)
       }
-      claiming = claiming.then(() => claimSetupCode(options.dataDir, hash, at))
+      claiming = claiming.then(() => claimSetupCode(options.dataDir, hash, now()))
       if (await claiming) return succeed('editor')
       return { ok: false, locked: false }
     },
@@ -116,14 +119,15 @@ export async function writeSetupCode(dataDir: string, now = Date.now()): Promise
   await mkdir(dataDir, { recursive: true, mode: 0o700 })
   const text = JSON.stringify({ hash: sha256(code).toString('hex'), expiresAt })
   await writeFileAtomic(join(dataDir, SETUP_CODE_FILE_NAME), text, 0o600)
-  return { code: formatPairingCode(code), role: 'editor', expiresAt }
+  return { code: formatPairingCode(code), role: 'editor', expiresInMs: CODE_LIFETIME_MS }
 }
 
 async function claimSetupCode(dataDir: string, hash: Buffer, now: number): Promise<boolean> {
   const path = join(dataDir, SETUP_CODE_FILE_NAME)
   try {
     const stored = SetupCodeSchema.parse(JSON.parse(await readFile(path, 'utf8')))
-    if (!isLive(stored.expiresAt, now)) return false
+    // Also not from the far future: a clock set back must not make a code last for days.
+    if (stored.expiresAt <= now || stored.expiresAt > now + CODE_LIFETIME_MS) return false
     if (!timingSafeEqual(Buffer.from(stored.hash, 'hex'), hash)) return false
     // Before it is accepted: a code that cannot be used up must not be accepted twice.
     await unlink(path)

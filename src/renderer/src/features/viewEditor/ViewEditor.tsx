@@ -9,6 +9,9 @@
 //    `viewsActions.updateView`; a refusal is shown inline (role=alert). **Discard** resets the draft
 //    to the stored View.
 //  - If the stored View changes while the draft is clean, the draft follows it (`syncDraft`).
+//  - Another device (OverWatch Server) can change or delete the View under unsaved changes. The draft
+//    then stays on screen with a line saying so, and Save is refused (`saveOver`); Discard goes to
+//    what is stored now, or, for a deleted View, to the first one.
 //  - Leaving the View (another View in the list, New View, Close) with unsaved changes asks first,
 //    in the app's own dialog (ui/ConfirmDialog; "Discard changes" / "Keep editing"). The dialog is
 //    asynchronous, so the answer is acted on only if this editor is still the one on screen
@@ -56,6 +59,7 @@ import type { AppState, Camera } from '@shared/ipc'
 import type { View } from '@shared/models'
 import { resolveGridQuality } from '@shared/quality'
 import { mergeCells, splitCell } from '@shared/viewLayout'
+import { serverApi } from '../../state/access'
 import { useAppStore } from '../../state/appStore'
 import {
   forgetFailed,
@@ -136,9 +140,12 @@ import {
   layoutLossNote,
   mergeLossNote,
   nextViewName,
+  saveOver,
   startDraft,
   syncDraft,
   toolbarTitles,
+  VIEW_CHANGED_ELSEWHERE,
+  VIEW_DELETED_ELSEWHERE,
   type DraftState,
 } from './viewEditorHelpers'
 import './viewEditor.css'
@@ -166,8 +173,15 @@ export function ViewEditor({ viewId, onOpen, onClose }: ViewEditorProps): JSX.El
       mounted.current = false
     }
   }, [])
+  // Whether the draft on screen has unsaved changes (DraftEditor says).
+  const [dirty, setDirty] = useState(false)
   // A View deleted elsewhere falls back to the first one rather than leaving the editor on nothing.
-  const saved = views.find((view) => view.id === viewId) ?? views[0] ?? null
+  // But unsaved changes keep the View they belong to on screen, as it was last seen (`shown`).
+  const find = (id: string | undefined): View | undefined => views.find((view) => view.id === id)
+  const [shown, setShown] = useState<View | null>(null)
+  const saved = find(viewId) ?? (dirty ? (find(shown?.id) ?? shown) : null) ?? views[0] ?? null
+  if (saved !== shown) setShown(saved)
+  const missing = saved !== null && find(saved.id) === undefined
 
   const open = (id: string): void => {
     setDeleteError(null)
@@ -181,8 +195,11 @@ export function ViewEditor({ viewId, onOpen, onClose }: ViewEditorProps): JSX.El
    */
   const remove = (id: string): void => {
     open(neighbourAfterDelete(views, id) ?? id)
+    // Deleted here, on purpose: its unsaved changes are not to be kept.
+    setDirty(false)
     void viewsActions.deleteView(id).then((result) => {
       if (!mounted.current || result.ok) return
+      setDirty(dirty)
       onOpen(id)
       setDeleteError(result.error.message)
     })
@@ -196,6 +213,8 @@ export function ViewEditor({ viewId, onOpen, onClose }: ViewEditorProps): JSX.El
     <DraftEditor
       key={saved.id}
       saved={saved}
+      missing={missing}
+      onDirtyChange={setDirty}
       views={views}
       cameras={cameras}
       initialError={deleteError}
@@ -278,6 +297,10 @@ function NoViewsToEdit({
 interface DraftEditorProps {
   /** The stored View being edited. */
   readonly saved: View
+  /** Another device deleted it; `saved` is how it last was. */
+  readonly missing: boolean
+  /** Told whether the draft has unsaved changes. Stable. */
+  readonly onDirtyChange: (dirty: boolean) => void
   readonly views: readonly View[]
   readonly cameras: readonly Camera[]
   /** An error to open with (a failed Delete of this View). */
@@ -300,6 +323,8 @@ interface Selection {
 
 function DraftEditor({
   saved,
+  missing,
+  onDirtyChange,
   views,
   cameras,
   initialError,
@@ -444,12 +469,14 @@ function DraftEditor({
   // Tell the app shell, so leaving Live or closing the window asks first (unsavedGuard).
   useEffect(() => {
     setUnsaved(dirty)
-  }, [dirty])
+    onDirtyChange(dirty)
+  }, [dirty, onDirtyChange])
   useEffect(
     () => () => {
       setUnsaved(false)
+      onDirtyChange(false)
     },
-    [],
+    [onDirtyChange],
   )
 
   const rect =
@@ -533,7 +560,16 @@ function DraftEditor({
     }
     // The normalised draft, so the store's answer matches it and the draft follows (`syncDraft`).
     setState({ base: synced.base, draft: result.view })
-    run(viewsActions.updateView(saved.id, () => result.view))
+    if (missing) {
+      setError(VIEW_DELETED_ELSEWHERE)
+      return
+    }
+    const saving = viewsActions.updateView(saved.id, saveOver(synced.base, result.view))
+    run(saving, (next) => {
+      // What was typed while the save was under way is now based on what it stored.
+      const stored = next.settings.views.find((view) => view.id === saved.id)
+      if (stored !== undefined) setState((now) => syncDraft({ ...now, base: stored }, stored))
+    })
   }
 
   const discard = (): void => {
@@ -599,6 +635,14 @@ function DraftEditor({
     selectionRef.current = next
     setSelection(next)
   }
+
+  // Said before Save is tried, and only while there is no other line to show.
+  const elsewhere = missing
+    ? VIEW_DELETED_ELSEWHERE
+    : synced.base !== saved && !pending
+      ? VIEW_CHANGED_ELSEWHERE
+      : null
+  const remark = note ?? elsewhere
 
   const selectedCount = selectedIndexes.length
   const selectionHasCameras = selectedIndexes.some(
@@ -673,22 +717,25 @@ function DraftEditor({
         {/* Pinned under the list: the launch setting, making a View, and the two that act on the
             one being edited. */}
         <div className="viewEditor__listFooter">
-          {/* WIN-3: app-wide, written at once; read at the next launch. */}
-          <div
-            className="viewEditor__checkRow"
-            title="Open OverWatch full screen, in focus mode, every time it starts."
-          >
-            <input
-              id={launchFullScreenId}
-              type="checkbox"
-              checked={launchFullScreen}
-              disabled={pending}
-              onChange={(event) => {
-                run(setLaunchFullScreen(event.target.checked))
-              }}
-            />
-            <label htmlFor={launchFullScreenId}>Launch in full screen</label>
-          </div>
+          {/* WIN-3: app-wide, written at once; read at the next launch. A browser page has no launch
+              of its own to do it at, so not on a server. */}
+          {serverApi() === null ? (
+            <div
+              className="viewEditor__checkRow"
+              title="Open OverWatch full screen, in focus mode, every time it starts."
+            >
+              <input
+                id={launchFullScreenId}
+                type="checkbox"
+                checked={launchFullScreen}
+                disabled={pending}
+                onChange={(event) => {
+                  run(setLaunchFullScreen(event.target.checked))
+                }}
+              />
+              <label htmlFor={launchFullScreenId}>Launch in full screen</label>
+            </div>
+          ) : null}
           <button
             type="button"
             className="button button--primary"
@@ -822,9 +869,9 @@ function DraftEditor({
             <StatusLine kind="error" role="alert" className="viewEditor__message" title={error}>
               {error}
             </StatusLine>
-          ) : note !== null ? (
-            <StatusLine kind="warn" role="status" className="viewEditor__message" title={note}>
-              {note}
+          ) : remark !== null ? (
+            <StatusLine kind="warn" role="status" className="viewEditor__message" title={remark}>
+              {remark}
             </StatusLine>
           ) : null}
           <div className="viewEditor__saveActions">

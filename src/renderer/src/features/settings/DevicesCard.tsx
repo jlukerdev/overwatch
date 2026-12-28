@@ -48,15 +48,22 @@ export function ViewerCard({ server }: { readonly server: ViewProtectServerApi }
 
 interface ShownCode {
   readonly pairing: PairingCode
+  /** On `performance.now()`'s clock, which nobody can set. */
+  readonly expiresAt: number
   /** The devices there were when it was made (`newlyPaired`). */
   readonly before: ReadonlySet<string>
+}
+
+/** The time of day, for "last seen", and a clock that only runs forward, for a code's time left. */
+function readClocks(): { readonly wall: number; readonly steady: number } {
+  return { wall: Date.now(), steady: performance.now() }
 }
 
 export function DevicesCard({ server }: { readonly server: ViewProtectServerApi }): JSX.Element {
   const [devices, setDevices] = useState<readonly Device[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [now, setNow] = useState(() => Date.now())
+  const [now, setNow] = useState(readClocks)
   const [pairingOpen, setPairingOpen] = useState(false)
   const [code, setCode] = useState<ShownCode | null>(null)
   const [paired, setPaired] = useState<string | null>(null)
@@ -66,7 +73,7 @@ export function DevicesCard({ server }: { readonly server: ViewProtectServerApi 
   const waiting = code !== null
   const refresh = useCallback(async (): Promise<void> => {
     const result = await server.listDevices()
-    setNow(Date.now())
+    setNow(readClocks())
     if (result.ok) setDevices(result.value)
     // Shown only while there is no list: a failed re-read keeps the one there is.
     setLoadError(result.ok ? null : result.error.message)
@@ -101,7 +108,11 @@ export function DevicesCard({ server }: { readonly server: ViewProtectServerApi 
     const result = await call()
     setBusy(false)
     if (result.ok) setDevices(result.value)
-    else setError(result.error.message)
+    else {
+      setError(result.error.message)
+      // A removal can fail to be saved and still have taken effect.
+      void refresh()
+    }
     return result.ok
   }
 
@@ -111,10 +122,13 @@ export function DevicesCard({ server }: { readonly server: ViewProtectServerApi 
     setError(null)
     const before = new Set((devices ?? []).map((device) => device.id))
     const result = await server.createPairingCode({ role })
+    const answered = readClocks()
     setBusy(false)
-    setNow(Date.now())
-    if (result.ok) setCode({ pairing: result.value, before })
-    else setError(result.error.message)
+    setNow(answered)
+    if (result.ok) {
+      const expiresAt = answered.steady + result.value.expiresInMs
+      setCode({ pairing: result.value, expiresAt, before })
+    } else setError(result.error.message)
   }
 
   const setRole = async (device: Device, role: DeviceRole): Promise<void> => {
@@ -170,7 +184,7 @@ export function DevicesCard({ server }: { readonly server: ViewProtectServerApi 
       {pairingOpen ? (
         <PairPanel
           code={code?.pairing ?? null}
-          now={now}
+          expiry={code === null ? null : codeExpiryText(code.expiresAt - now.steady)}
           busy={busy}
           onCreate={(role) => void createCode(role)}
           onAnother={() => {
@@ -225,7 +239,7 @@ export function DevicesCard({ server }: { readonly server: ViewProtectServerApi 
                   device={device}
                   own={device.id === server.deviceId}
                   lastEditor={isLastEditor(devices, device)}
-                  now={now}
+                  now={now.wall}
                   busy={busy}
                   onRename={() => {
                     setRenaming(device.id)
@@ -366,7 +380,7 @@ const ROLE_CHOICES: readonly {
   readonly hint: string
   readonly icon: JSX.Element
 }[] = [
-  { role: 'viewer', hint: 'Watches cameras and uses the doors.', icon: <GridIcon /> },
+  { role: 'viewer', hint: 'Watches cameras. Changes nothing.', icon: <GridIcon /> },
   {
     role: 'editor',
     hint: 'Also changes Views, cameras and settings, and pairs devices.',
@@ -377,21 +391,21 @@ const ROLE_CHOICES: readonly {
 /** Pair a device: choose the role, then show the code until it is used, expired or closed. */
 function PairPanel({
   code,
-  now,
+  expiry,
   busy,
   onCreate,
   onAnother,
   onClose,
 }: {
   readonly code: PairingCode | null
-  readonly now: number
+  /** How long the code still works, or `null` once it does not. */
+  readonly expiry: string | null
   readonly busy: boolean
   readonly onCreate: (role: DeviceRole) => void
   readonly onAnother: () => void
   readonly onClose: () => void
 }): JSX.Element {
   const [role, setRole] = useState<DeviceRole>('viewer')
-  const expiry = code === null ? null : codeExpiryText(code.expiresAt, now)
 
   if (code !== null) {
     return (

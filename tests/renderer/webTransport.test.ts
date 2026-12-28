@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBridge } from '@shared/bridge'
 import { IPC, IPC_EVENTS, ipcFail, ipcOk } from '@shared/ipc'
-import { API_PATHS, SESSION_ENDED_CLOSE, type SessionInfo } from '@shared/server'
+import { API_PATHS, HEARTBEAT_CHANNEL, SESSION_ENDED_CLOSE, type SessionInfo } from '@shared/server'
 import { wireStringify } from '@shared/wire'
 import type { SocketLike } from '../../src/web/eventSocket'
 import { createFullScreen } from '../../src/web/fullScreen'
@@ -14,7 +14,7 @@ import {
   UNREACHABLE_TEXT,
 } from '../../src/web/http'
 import { pairingFieldErrors } from '../../src/web/pairingForm'
-import { claimReload, RELOAD_GUARD_MS } from '../../src/web/reloadGuard'
+import { claimReload, clearReload, RELOAD_GUARD_MS } from '../../src/web/reloadGuard'
 import { createServerApi } from '../../src/web/serverApi'
 import { createWebTransport, type PairedSession } from '../../src/web/transport'
 
@@ -51,6 +51,8 @@ function setup(options: { now?: SessionInfo; call?: () => unknown } = {}) {
     },
     setTimer: () => 1,
     clearTimer: () => undefined,
+    now: () => 0,
+    onSteady: () => undefined,
     fullScreen: {
       state: () => ({ fullScreen }),
       set: (on) => {
@@ -160,6 +162,28 @@ describe('createWebTransport', () => {
     expect(t.onSessionChanged).not.toHaveBeenCalled()
   })
 
+  it('asks for the state again after every open, and keeps the heartbeat to itself', () => {
+    const t = setup()
+    const changed = vi.fn()
+    const heartbeat = vi.fn()
+    t.transport.subscribe(IPC_EVENTS.stateChanged.channel, changed)
+    t.transport.subscribe(HEARTBEAT_CHANNEL, heartbeat)
+    t.transport.start()
+    t.sockets[0]?.onopen?.()
+    expect(changed).toHaveBeenCalledTimes(1)
+    t.transport.wake(true)
+    t.sockets[1]?.onopen?.()
+    expect(changed).toHaveBeenCalledTimes(2)
+    t.sockets[1]?.onmessage?.({
+      data: wireStringify({ channel: HEARTBEAT_CHANNEL, payload: null }),
+    })
+    expect(heartbeat).not.toHaveBeenCalled()
+    t.sockets[1]?.onmessage?.({
+      data: wireStringify({ channel: IPC_EVENTS.stateChanged.channel, payload: null }),
+    })
+    expect(changed).toHaveBeenCalledTimes(3)
+  })
+
   it('ends the page once on a 401, and sends nothing more', async () => {
     const t = setup({
       call: () => {
@@ -244,6 +268,7 @@ describe('claimReload', () => {
     return {
       getItem: (key: string) => values.get(key) ?? null,
       setItem: (key: string, value: string) => void values.set(key, value),
+      removeItem: (key: string) => void values.delete(key),
     }
   }
 
@@ -252,6 +277,13 @@ describe('claimReload', () => {
     expect(claimReload(storage, 1_000_000)).toBe(true)
     expect(claimReload(storage, 1_000_000 + RELOAD_GUARD_MS - 1)).toBe(false)
     expect(claimReload(storage, 1_000_000 + RELOAD_GUARD_MS)).toBe(true)
+  })
+
+  it('allows the next one at once when the page has worked in between', () => {
+    const storage = store()
+    expect(claimReload(storage, 1_000_000)).toBe(true)
+    clearReload(storage)
+    expect(claimReload(storage, 1_000_001)).toBe(true)
   })
 
   it('never reloads by itself without storage', () => {

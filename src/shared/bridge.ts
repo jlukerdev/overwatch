@@ -195,6 +195,10 @@ export function createBridge(transport: BridgeTransport, version: string): ViewP
       subscribe(transport, IPC_EVENTS.recover, listener),
     onWindowState: (listener: (state: WindowState) => void): Unsubscribe =>
       subscribe(transport, IPC_EVENTS.windowState, listener),
+    onStateChanged: (listener: () => void): Unsubscribe =>
+      subscribe(transport, IPC_EVENTS.stateChanged, () => {
+        listener()
+      }),
   }
   return Object.freeze(api)
 }

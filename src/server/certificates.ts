@@ -4,6 +4,9 @@
 //
 // The authority lasts 10 years and can only certify the configured hosts (./nameConstraints.ts). It
 // is replaced only when it has to be, because every device must then be told to trust the new one.
+//
+// The server's own clock may be wrong, above all just after a Raspberry Pi was switched on. A date
+// that looks wrong can then be the clock's fault, so `ClockState` says how far the clock is believed.
 import './reflectMetadata'
 import { createPrivateKey, webcrypto, X509Certificate } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
@@ -52,9 +55,15 @@ export interface Certificates {
   server(): KeyAndCert
   /** The authority's certificate, for `GET /ca.crt` (DER) and the log. Public. */
   authority(): { readonly der: Buffer; readonly fingerprint256: string }
-  /** Renews what is due. True when `server()` changed. */
-  renew(): Promise<boolean>
+  /** Renews what is due. True when `server()` changed. Calls run one at a time. */
+  renew(clock: ClockState): Promise<boolean>
 }
+
+/**
+ * `start`: not known to be right. `jumped`: just changed, most likely corrected. `settled`: steady for
+ * a while, so as right as it will get.
+ */
+export type ClockState = 'start' | 'jumped' | 'settled'
 
 export interface CertificatesOptions {
   readonly dataDir: string
@@ -108,8 +117,16 @@ export async function openCertificates(options: CertificatesOptions): Promise<Ce
 
   const daysLeft = (cert: X509Certificate): number => (cert.validToDate.getTime() - now()) / DAY_MS
 
-  function authorityProblem(ca: Loaded): string | null {
-    if (daysLeft(ca.x509) < RENEW_BEFORE_DAYS) return 'the old one expires soon'
+  const startsLater = (cert: X509Certificate): boolean => cert.validFromDate.getTime() > now()
+
+  function authorityProblem(ca: Loaded, clock: ClockState): string | null {
+    // One made in this run can be judged at once: only the clock can have moved since. An older one
+    // waits for a steady clock, because replacing it for nothing cuts off every device.
+    const isNew = ca === madeNow
+    if (isNew && startsLater(ca.x509)) return 'the clock was wrong when the old one was made'
+    if ((isNew || clock === 'settled') && daysLeft(ca.x509) < RENEW_BEFORE_DAYS) {
+      return 'the old one expires soon'
+    }
     const constraints = new x509.X509Certificate(ca.cert).getExtension(NAME_CONSTRAINTS_OID)
     if (constraints === null) return 'the old one is not limited to this server'
     if (!constraintsPermit(new Uint8Array(constraints.value), hosts)) {
@@ -140,14 +157,16 @@ export async function openCertificates(options: CertificatesOptions): Promise<Ce
     return save(CA_CERT, CA_KEY, { cert: `${cert.toString('pem')}\n`, key: await toPem(keys) })
   }
 
-  function leafIsGood(leaf: Loaded, ca: Loaded): boolean {
+  function leafIsGood(leaf: Loaded, ca: Loaded, clock: ClockState): boolean {
     const names = new x509.X509Certificate(leaf.cert).getExtension(
       x509.SubjectAlternativeNameExtension,
     )
     return (
       daysLeft(leaf.x509) >= RENEW_BEFORE_DAYS &&
-      // Otherwise it was made while the clock was wrong.
-      leaf.x509.validFromDate.getTime() <= now() &&
+      // Not yet valid: either it was made while the clock was ahead, or the clock is behind now and it
+      // is fine. At start there is no telling. With an authority that is not valid yet either, the
+      // clock is the suspect, and a new leaf would help nobody.
+      (clock === 'start' || !startsLater(leaf.x509) || startsLater(ca.x509)) &&
       leaf.x509.checkIssued(ca.x509) &&
       leaf.x509.verify(ca.x509.publicKey) &&
       names?.names.items.length === hosts.length &&
@@ -160,7 +179,10 @@ export async function openCertificates(options: CertificatesOptions): Promise<Ce
   async function createLeaf(ca: Loaded): Promise<Loaded> {
     const keys = await webcrypto.subtle.generateKey(ALGORITHM, true, ['sign', 'verify'])
     const issuer = new x509.X509Certificate(ca.cert)
-    const notAfter = now() + (LEAF_DAYS - BACKDATE_DAYS) * DAY_MS
+    const notAfter = Math.min(
+      now() + (LEAF_DAYS - BACKDATE_DAYS) * DAY_MS,
+      ca.x509.validToDate.getTime(),
+    )
     const cert = await x509.X509CertificateGenerator.create({
       subject: [{ CN: ['OverWatch Server'] }],
       issuer: issuer.subjectName,
@@ -173,8 +195,9 @@ export async function openCertificates(options: CertificatesOptions): Promise<Ce
         ['sign'],
       ),
       signingAlgorithm: ALGORITHM,
-      notBefore: new Date(now() - BACKDATE_DAYS * DAY_MS),
-      notAfter: new Date(Math.min(notAfter, ca.x509.validToDate.getTime())),
+      // The second one only counts under an expired authority that is not replaced yet.
+      notBefore: new Date(Math.min(now() - BACKDATE_DAYS * DAY_MS, notAfter - DAY_MS)),
+      notAfter: new Date(notAfter),
       extensions: [
         new x509.BasicConstraintsExtension(false, undefined, true),
         new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true),
@@ -192,14 +215,19 @@ export async function openCertificates(options: CertificatesOptions): Promise<Ce
   let authority = await load(CA_CERT, CA_KEY)
   let server = await load(LEAF_CERT, LEAF_KEY)
   const hadAuthority = (await readIfPresent(CA_CERT)) !== null
+  /** The authority, when this run created it. */
+  let madeNow: Loaded | null = null
 
-  async function ensure(): Promise<{ ca: Loaded; leaf: Loaded; changed: boolean }> {
+  async function ensure(
+    clock: ClockState,
+  ): Promise<{ ca: Loaded; leaf: Loaded; changed: boolean }> {
     let ca = authority
-    const problem = ca === null ? 'the old one could not be used' : authorityProblem(ca)
+    const problem = ca === null ? 'the old one could not be used' : authorityProblem(ca, clock)
     if (ca === null || problem !== null) {
       const replaced = ca !== null || hadAuthority
       ca = await createAuthority()
       authority = ca
+      madeNow = ca
       if (replaced) {
         log.warn(
           `[tls] A new certificate authority was created, because ${problem ?? 'it was due'}. ` +
@@ -210,14 +238,23 @@ export async function openCertificates(options: CertificatesOptions): Promise<Ce
         log.info("[tls] created this server's certificate authority")
       }
     }
-    if (server !== null && leafIsGood(server, ca)) return { ca, leaf: server, changed: false }
+    if (clock === 'settled' && startsLater(ca.x509)) {
+      log.warn(
+        `[tls] The certificate authority is not valid before ${ca.x509.validFromDate.toISOString()} ` +
+          "by this computer's clock. Set the clock. If the clock is right, stop OverWatch Server, " +
+          `delete ${dir} and start it again; every device must then trust the new certificate.`,
+      )
+    }
+    if (server !== null && leafIsGood(server, ca, clock))
+      return { ca, leaf: server, changed: false }
     const leaf = await createLeaf(ca)
     server = leaf
     log.info(`[tls] new server certificate, valid until ${leaf.x509.validToDate.toISOString()}`)
     return { ca, leaf, changed: true }
   }
 
-  let current = await ensure()
+  let current = await ensure('start')
+  let queue: Promise<unknown> = Promise.resolve()
 
   return {
     server: () => ({ key: current.leaf.key, cert: current.leaf.cert }),
@@ -225,9 +262,13 @@ export async function openCertificates(options: CertificatesOptions): Promise<Ce
       der: current.ca.x509.raw,
       fingerprint256: current.ca.x509.fingerprint256,
     }),
-    async renew() {
-      current = await ensure()
-      return current.changed
+    renew(clock) {
+      const run = queue.then(async () => {
+        current = await ensure(clock)
+        return current.changed
+      })
+      queue = run.catch(() => undefined)
+      return run
     },
   }
 }

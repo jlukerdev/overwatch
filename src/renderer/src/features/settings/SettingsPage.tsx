@@ -41,7 +41,7 @@
 // form (./DevicesCard), and a View-only device gets one short card in place of all of it.
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
 import type { AccessProbe, IpcError, IpcSecretKey, ProtectProbe, Settings } from '@shared/ipc'
-import { canEdit, serverApi } from '../../state/access'
+import { canEdit, doorsAvailable, serverApi } from '../../state/access'
 import { useAppStore } from '../../state/appStore'
 import { AlertIcon, CameraIcon, CheckIcon, PlugIcon, PulseIcon, TrashIcon } from '../../ui/icons'
 import { CertificateCard } from './CertificateCard'
@@ -49,6 +49,7 @@ import { DevicesCard, ViewerCard } from './DevicesCard'
 import { ModePicker } from './ModePicker'
 import { StatusLine, type StatusKind } from '../../ui/StatusLine'
 import {
+  consoleDraftAfter,
   consoleDraftFrom,
   consoleInputFrom,
   consoleSignature,
@@ -216,11 +217,11 @@ function ConsoleCard({
   // Re-seed the draft when a save actually landed, and only then. Every mutating channel answers
   // with the whole `AppState` (ipc.ts rule 3), so keying this on the `settings` object itself would
   // discard a half-typed host every time a certificate was pinned or a key stored.
-  const signature = consoleSignature(settings)
-  const [syncedSignature, setSyncedSignature] = useState(signature)
-  if (signature !== syncedSignature) {
-    setSyncedSignature(signature)
-    setDraft(consoleDraftFrom(settings))
+  // What another device saved comes in around what is typed here (`consoleDraftAfter`).
+  const [synced, setSynced] = useState(settings)
+  if (consoleSignature(settings) !== consoleSignature(synced)) {
+    setSynced(settings)
+    setDraft(consoleDraftAfter(draft, synced, settings))
     setErrors({})
   }
 
@@ -319,6 +320,9 @@ function ConsoleCard({
         <p className="field__hint">
           While this is off the app never contacts Access; a saved token and door links are kept.
         </p>
+        {doorsAvailable() ? null : (
+          <p className="field__hint">Doors are not available on the server yet.</p>
+        )}
       </div>
 
       {draft.accessEnabled ? (

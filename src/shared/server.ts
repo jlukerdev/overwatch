@@ -28,6 +28,13 @@ export const DeviceIdSchema = z.uuid()
 /** WebSocket close code (private range) for a session that was revoked or never valid. */
 export const SESSION_ENDED_CLOSE = 4401
 
+/**
+ * Sent on `/api/events` every HEARTBEAT_MS, as an `EventMessage` with a null payload. Page code cannot
+ * see WebSocket pings, so this is how a page notices a connection that died without closing.
+ */
+export const HEARTBEAT_CHANNEL = 'heartbeat'
+export const HEARTBEAT_MS = 10_000
+
 export const API_PATHS = {
   session: '/api/session',
   pair: '/api/pair',
@@ -105,8 +112,8 @@ export const PairingCodeSchema = z.object({
   /** Formatted for reading aloud, `ABCD-EFGH`. Only ever in this one answer. */
   code: z.string(),
   role: DeviceRoleSchema,
-  /** Unix ms. */
-  expiresAt: z.number(),
+  /** How long it works from now, not a time: the two clocks may disagree. */
+  expiresInMs: z.number().positive(),
 })
 export type PairingCode = z.infer<typeof PairingCodeSchema>
 

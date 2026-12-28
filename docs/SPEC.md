@@ -8,7 +8,7 @@ It can instead run in **RTSP streams** mode, which plays any camera with an RTSP
 
 "View Protect" is the project's internal name (the repo, the `view-protect` package, code identifiers); everything the user sees says OverWatch (BRAND-1).
 
-It also runs as **OverWatch Server**: the same backend in a container, used from browsers on the LAN by devices that were paired with it (SRV-1…5, DEV-1/2). Where this document says "main" or "the app", it means the server's backend too, unless SRV or DEV says otherwise.
+It also runs as **OverWatch Server**: the same backend in a container, used from browsers on the LAN by devices that were paired with it (SRV, DEV). Where this document says "main" or "the app", it means the server's backend too, unless SRV or DEV says otherwise.
 
 It is **not** an NVR client. There is no playback, timeline or export, because the Protect web app already covers those.
 
@@ -39,7 +39,7 @@ It is **not** an NVR client. There is no playback, timeline or export, because t
 8. Unlock the Access door linked to a camera, and a Doors screen for every Access door: state, unlock, lock, lock rules, lockdown / evacuation (optional feature, off by default; DOOR-0, DOOR-7…9).
 9. RTSP streams mode: any camera with an RTSP address, set up on a Streams screen and shown in Views of its own, without a UniFi console. There are no events, snapshots or doors in this mode (MODE-1…4, RTSP-1…5).
 
-10. OverWatch Server: the same Views for several browsers on the LAN, with devices paired as Editor or View-only (SRV-1…5, DEV-1/2).
+10. OverWatch Server: the same Views for several browsers on the LAN, with devices paired as Editor or View-only (SRV, DEV).
 
 ### 2.2 Not built yet
 Ideas for later versions are in the [backlog in FEATURES.md](FEATURES.md#backlog).
@@ -321,6 +321,8 @@ The app's external name is **OverWatch**; "View Protect" is the internal and rep
 - **SRV-3** **Video.** A browser opens `wss://<server>/stream/<stream name>`. The server checks the session and that the stream is registered, then connects to go2rtc itself; go2rtc stays on loopback and its credentials stay in the server. go2rtc's error text can contain a camera's address, so it is replaced before it reaches a browser. A browser may send only the codec offer.
 - **SRV-4** **HTTPS only.** The server is its own certificate authority, limited to its configured names and addresses, and renews its certificate by itself. Each device installs `/ca.crt` once. Changing the configured names to ones the authority does not cover makes a new authority, which every device must trust again; the log says so. There is no HSTS, because it would keep a device that does not trust the certificate yet from reaching `/ca.crt`.
 - **SRV-5** **Secrets.** A container has no OS keystore, so `secrets.bin` and the certificates' private keys are encrypted (AES-256-GCM) with a key file the host supplies, kept outside the data folder. The server does not start without the key, or with one that does not open the stored files, and then changes nothing. Someone with full access to the host can read both.
+- **SRV-7** **Several pages at once.** When one device changes the settings, Views, streams or stored secrets, every other open page reads the state again; unsaved View edits and typed settings stay. Views and door links are saved as a whole list, so a save must name the version it was built from and is refused if that is not the stored one. A View that was changed or deleted on another device while it was being edited cannot be saved over: the draft stays and the editor says why. The server sends a heartbeat on the events connection, and a page that hears nothing for 25 s replaces it, because a dead connection can look open. At start the server keeps trying to reach the console until it answers.
+- **SRV-8** **No doors on the server.** It refuses every door call, for both roles, and its pages show no Doors screen and no door buttons. Settings says so beside the Access settings.
 - **Doors are not available on the server:** every call that reads or changes a door is refused, whatever the role. One device leaving a screen would end the door watch for all, and the log could not say which device opened a door.
 
 ### Paired devices (DEV)
@@ -593,7 +595,7 @@ The contract is `src/shared/ipc.ts`: one zod schema per request and per reply, v
 
 **Polling settings.** `vp:doors/polling` takes `{ withSocketSec, withoutSocketSec, unlockedSec, detailsSec }` — all four required, whole seconds, each inside its range (DOOR-9), **nothing defaulted**, so a renderer bug cannot silently reset an interval the user did not touch — replaces `accessPolling`, has the monitor re-arm its timers, and answers with `AppState`. It makes no Access call, is accepted while Access is off like `vp:doors/links`, and is not blocked by a perf run.
 
-**Pushes.** Main pushes eight things, and only these (`IPC_EVENTS` in `src/shared/ipc.ts`): the connection status (`connection`, CON-5); the whole camera inventory after each connect, reconnect or add/remove (`cameras`, CAM-2 — `GET /v1/cameras` stays the authority, because the devices feed's shapes are unverified, R11); single camera `state` changes (`cameraState`, the path that shows an unplugged camera offline within 10 s); each motion, smart-detect and ring event (`cameraEvent`, CELL-2); the go2rtc runtime, up on a port with an epoch or down (`streamRuntime`; go2rtc takes a new free port every launch, so a handle from an earlier epoch is dead, and the push is what lets a player re-ask for its stream instead of inferring a restart from a closed socket); the linked doors' lock states while the Live screen watches them (`doorStates`, DOOR-6); the Doors screen's state while that screen is open (`doorsScreen`, DOOR-7); and a wake or network change (`recover`, NFR-7).
+**Pushes.** Main pushes eight things (OverWatch Server adds a ninth, `stateChanged`: another device changed something, so the page asks for the state again), and only these (`IPC_EVENTS` in `src/shared/ipc.ts`): the connection status (`connection`, CON-5); the whole camera inventory after each connect, reconnect or add/remove (`cameras`, CAM-2 — `GET /v1/cameras` stays the authority, because the devices feed's shapes are unverified, R11); single camera `state` changes (`cameraState`, the path that shows an unplugged camera offline within 10 s); each motion, smart-detect and ring event (`cameraEvent`, CELL-2); the go2rtc runtime, up on a port with an epoch or down (`streamRuntime`; go2rtc takes a new free port every launch, so a handle from an earlier epoch is dead, and the push is what lets a player re-ask for its stream instead of inferring a restart from a closed socket); the linked doors' lock states while the Live screen watches them (`doorStates`, DOOR-6); the Doors screen's state while that screen is open (`doorsScreen`, DOOR-7); and a wake or network change (`recover`, NFR-7).
 
 ---
 

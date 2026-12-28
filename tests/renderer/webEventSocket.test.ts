@@ -5,11 +5,14 @@ import {
   CONNECT_TIMEOUT_MS,
   createEventSocket,
   reconnectDelayMs,
+  SILENCE_LIMIT_MS,
+  STEADY_MS,
   type SocketLike,
 } from '../../src/web/eventSocket'
 
 function setup() {
   const sockets: (SocketLike & { closed: boolean })[] = []
+  let clock = 0
   let timer: { run: () => void; ms: number } | null = null
   const deps = {
     open: () => {
@@ -29,6 +32,8 @@ function setup() {
     clearTimer: (which: unknown) => {
       if (timer === which) timer = null
     },
+    now: () => clock,
+    onSteady: vi.fn(),
     onMessage: vi.fn(),
     onOpen: vi.fn(),
     onFailed: vi.fn(),
@@ -44,6 +49,9 @@ function setup() {
     sockets,
     last,
     events: createEventSocket(deps),
+    pass: (ms: number) => {
+      clock += ms
+    },
     timerMs: () => timer?.ms ?? null,
     fire: () => {
       const due = timer
@@ -67,7 +75,6 @@ describe('createEventSocket', () => {
     t.events.start()
     t.last().onopen?.()
     expect(t.deps.onOpen).toHaveBeenLastCalledWith(false)
-    expect(t.timerMs()).toBeNull()
     t.last().onclose?.({ code: 1006 })
     expect(t.timerMs()).toBe(1000)
     t.fire()
@@ -124,5 +131,56 @@ describe('createEventSocket', () => {
     t.events.wake(true)
     expect(t.sockets).toHaveLength(1)
     expect(t.timerMs()).toBeNull()
+  })
+})
+
+describe('a silent socket', () => {
+  function opened() {
+    const t = setup()
+    t.events.start()
+    t.last().onopen?.()
+    return t
+  }
+
+  it('is replaced once nothing was heard for the limit, on its own timer', () => {
+    const t = opened()
+    t.pass(STEADY_MS)
+    t.fire()
+    expect(t.timerMs()).toBe(SILENCE_LIMIT_MS - STEADY_MS)
+    t.last().onmessage?.({ data: 'x' })
+    t.pass(SILENCE_LIMIT_MS - STEADY_MS)
+    t.fire()
+    expect(t.sockets).toHaveLength(1)
+    expect(t.timerMs()).toBe(STEADY_MS)
+    t.pass(STEADY_MS)
+    t.fire()
+    expect(t.sockets).toHaveLength(2)
+    expect(t.sockets[0]?.closed).toBe(true)
+    t.last().onopen?.()
+    expect(t.deps.onOpen).toHaveBeenLastCalledWith(true)
+  })
+
+  it('is replaced by a plain wake too, without waiting for the timer', () => {
+    const t = opened()
+    t.pass(SILENCE_LIMIT_MS - 1)
+    t.events.wake(false)
+    expect(t.sockets).toHaveLength(1)
+    t.pass(1)
+    t.events.wake(false)
+    expect(t.sockets).toHaveLength(2)
+  })
+
+  it('counts as steady once, and only after staying open', () => {
+    const t = opened()
+    t.last().onclose?.({ code: 1006 })
+    t.fire()
+    expect(t.deps.onSteady).not.toHaveBeenCalled()
+    t.last().onopen?.()
+    expect(t.timerMs()).toBe(STEADY_MS)
+    t.pass(STEADY_MS)
+    t.fire()
+    t.last().onmessage?.({ data: 'x' })
+    t.fire()
+    expect(t.deps.onSteady).toHaveBeenCalledTimes(1)
   })
 })

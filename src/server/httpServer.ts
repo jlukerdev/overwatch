@@ -31,7 +31,7 @@ import { createEventsHub } from './events'
 import { isOwnOrigin } from './hosts'
 import { errorText, type ServerLog } from './log'
 import type { Pairing } from './pairing'
-import { editorsOnly } from './policy'
+import { changesState, editorsOnly } from './policy'
 import type { StaticFiles } from './staticFiles'
 import { proxyStream, refuseUpgrade } from './streamProxy'
 
@@ -92,6 +92,10 @@ const refuse = (status: number, kind: IpcErrorKind, message: string): Answer =>
   answer(status, ipcFail(kind, message))
 
 const UNPAIRED = refuse(401, 'auth', 'This device is not paired with OverWatch.')
+const REVOKE_NOT_SAVED =
+  'The device is removed and cannot open OverWatch now, but that could not be saved yet. OverWatch ' +
+  'keeps trying. If the server restarts before it is saved, the device is paired again. Check that ' +
+  "the server's disk is not full."
 
 function sessionToken(req: IncomingMessage): string | null {
   for (const part of (req.headers.cookie ?? '').split(';')) {
@@ -228,10 +232,11 @@ export function createHttpServer(options: HttpServerOptions): HttpServer {
         })
       case DEVICE_CALLS.revoke.path:
         return withInput(DEVICE_CALLS.revoke.request, raw, async ({ id }) => {
-          await devices.revoke(id, () => {
+          const saved = await devices.revoke(id, () => {
             connections.endDevice(id)
           })
-          return changed('revoked', id)
+          const done = changed('revoked', id)
+          return saved ? done : refuse(500, 'internal', REVOKE_NOT_SAVED)
         })
       default:
         return null
@@ -270,7 +275,12 @@ export function createHttpServer(options: HttpServerOptions): HttpServer {
     if (device === null) return UNPAIRED
     if (path === API_PATHS.call) {
       return withInput(CallInputSchema, raw, async (input) => {
-        return answer(200, await calls(device, input))
+        const result = await calls(device, input)
+        // To the caller's pages too: a request does not say which of them it came from.
+        if (result.ok && changesState(input.channel)) {
+          hub.broadcast(IPC_EVENTS.stateChanged.channel, null)
+        }
+        return answer(200, result)
       })
     }
     if (path.startsWith('/api/devices/')) {

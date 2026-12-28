@@ -60,9 +60,10 @@ describe('the list', () => {
 
 describe('codeExpiryText', () => {
   it('counts whole minutes down to nothing', () => {
-    expect(codeExpiryText(NOW + 10 * MINUTE, NOW)).toBe('Works once, for the next 10 minutes.')
-    expect(codeExpiryText(NOW + 1, NOW)).toBe('Works once, for the next minute.')
-    expect(codeExpiryText(NOW, NOW)).toBeNull()
+    expect(codeExpiryText(10 * MINUTE)).toBe('Works once, for the next 10 minutes.')
+    expect(codeExpiryText(1)).toBe('Works once, for the next minute.')
+    expect(codeExpiryText(0)).toBeNull()
+    expect(codeExpiryText(-MINUTE)).toBeNull()
   })
 })
 

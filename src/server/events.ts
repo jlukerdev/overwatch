@@ -3,7 +3,12 @@
 // one that is not there.
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
-import { SESSION_ENDED_CLOSE, type EventMessage } from '@shared/server'
+import {
+  HEARTBEAT_CHANNEL,
+  HEARTBEAT_MS,
+  SESSION_ENDED_CLOSE,
+  type EventMessage,
+} from '@shared/server'
 import { wireStringify } from '@shared/wire'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { Connections } from './connections'
@@ -34,12 +39,13 @@ export interface EventsHub {
 
 export interface EventsHubOptions {
   readonly connections: Connections
-  /** What a page is told first. */
+  /** What a page is told first, after a heartbeat. */
   readonly greeting: () => readonly EventMessage[]
   /** The device answered a ping or opened or closed a page. */
   readonly onAlive: (deviceId: string) => void
   readonly log: ServerLog
   readonly pingEveryMs?: number
+  readonly heartbeatMs?: number
   readonly maxBacklogBytes?: number
 }
 
@@ -83,6 +89,15 @@ export function createEventsHub(options: EventsHubOptions): EventsHub {
   }, options.pingEveryMs ?? PING_EVERY_MS)
   pinger.unref()
 
+  const heartbeat = wireStringify({
+    channel: HEARTBEAT_CHANNEL,
+    payload: null,
+  } satisfies EventMessage)
+  const heart = setInterval(() => {
+    for (const page of pages.keys()) send(page, heartbeat)
+  }, options.heartbeatMs ?? HEARTBEAT_MS)
+  heart.unref()
+
   return {
     accept(deviceId, req, socket, head) {
       server.handleUpgrade(req, socket, head, (page) => {
@@ -109,6 +124,7 @@ export function createEventsHub(options: EventsHubOptions): EventsHub {
           onAlive(deviceId)
         })
         onAlive(deviceId)
+        send(page, heartbeat)
         for (const message of options.greeting()) send(page, wireStringify(message))
       })
     },
@@ -124,6 +140,7 @@ export function createEventsHub(options: EventsHubOptions): EventsHub {
     },
     close() {
       clearInterval(pinger)
+      clearInterval(heart)
       for (const page of pages.keys()) close(page, GOING_AWAY)
     },
   }

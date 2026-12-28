@@ -16,7 +16,7 @@ import { createFullScreen } from './fullScreen'
 import { createPost } from './http'
 import { Notice, Starting } from './Notice'
 import { PairingPage } from './PairingPage'
-import { claimReload } from './reloadGuard'
+import { claimReload, clearReload } from './reloadGuard'
 import { callServer, createServerApi } from './serverApi'
 import { createWebTransport, type PairedSession } from './transport'
 
@@ -88,7 +88,11 @@ async function openApp(session: PairedSession): Promise<void> {
     clearTimer: (timer) => {
       window.clearTimeout(timer as number)
     },
+    now: () => performance.now(),
     fullScreen: createFullScreen(document),
+    onSteady: () => {
+      clearReload(sessionStore())
+    },
     onSessionChanged,
   })
   Object.defineProperties(window, {

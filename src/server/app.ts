@@ -2,27 +2,31 @@
 // HTTPS door in front of it. Nothing here reads the environment or ends the process (./main.ts).
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { IPC_EVENTS } from '@shared/ipc'
 import { createCore, type Core, type CorePorts } from '../core/core'
 import { errorCode } from '../core/fs/atomic'
 import { createPower } from '../core/power'
 import { SECRETS_FILE_NAME, type CryptoPort } from '../core/secrets/secrets'
 import { createCalls } from './calls'
 import { encryptedTlsFiles, openCertificates } from './certificates'
-import { openDeviceStore } from './devices'
+import { openDeviceStore, type DeviceStore } from './devices'
 import type { ServerEnv } from './env'
 import { hostUrl } from './hosts'
 import { createHttpServer, type HttpServer } from './httpServer'
+import { createLaunchConnect, type LaunchConnect } from './launchConnect'
 import { assertKeyOpens } from './keyCrypto'
-import { errorText, type ServerLog } from './log'
+import type { ServerLog } from './log'
 import { createPairing } from './pairing'
+import { startRenewal } from './renewal'
 import { createSleepMonitor, NO_DISPLAY } from './sleepMonitor'
 import { StartupError } from './startupError'
 import { loadStaticFiles } from './staticFiles'
 
-const DAY_MS = 24 * 60 * 60 * 1000
 /** go2rtc gets this long to stop by itself; the whole shutdown must stay under 5 s. */
 const GO2RTC_STOP_MS = 3_000
 const HTTP_STOP_MS = 1_500
+/** After the HTTP server has closed. */
+const DEVICES_STOP_MS = 1_000
 
 export function logsDirOf(dataDir: string): string {
   return join(dataDir, 'logs')
@@ -53,6 +57,8 @@ export function createApp(
 ): App {
   const { env, crypto, log } = options
   let http: HttpServer | null = null
+  let devices: DeviceStore | null = null
+  let launch: LaunchConnect | null = null
   let stopping = false
   const cleanups: (() => void)[] = []
 
@@ -62,6 +68,7 @@ export function createApp(
     prepareCrypto: () => ({ crypto, keystorePlainText: false }),
     emit: (channel, payload) => {
       http?.broadcast(channel, payload)
+      if (channel === IPC_EVENTS.connection.channel) launch?.statusChanged()
     },
     go2rtcBinary: () => env.go2rtc,
     // The video proxy reads the port and the credential per connection.
@@ -94,7 +101,8 @@ export function createApp(
       '[tls] certificate for devices to trust: /ca.crt, SHA-256 fingerprint ' +
         certificates.authority().fingerprint256,
     )
-    const devices = await openDeviceStore({ dataDir: env.dataDir, log })
+    const store = await openDeviceStore({ dataDir: env.dataDir, log })
+    devices = store
     const pairing = createPairing({ dataDir: env.dataDir, log })
 
     await core.start()
@@ -102,8 +110,8 @@ export function createApp(
 
     const server = createHttpServer({
       core,
-      calls: createCalls({ core, devices, appVersion: options.appVersion, log }),
-      devices,
+      calls: createCalls({ core, devices: store, appVersion: options.appVersion, log }),
+      devices: store,
       pairing,
       certificates,
       files,
@@ -126,17 +134,15 @@ export function createApp(
     // `stop()` ran while the port was being opened, and has closed it or is about to.
     if (stopping as boolean) return null
 
-    const renewal = setInterval(() => {
-      certificates
-        .renew()
-        .then((changed) => {
-          if (changed) server.setCertificate(certificates.server())
-        })
-        .catch((err: unknown) => {
-          log.error(`[tls] the certificate could not be renewed: ${errorText(err)}`)
-        })
-    }, DAY_MS)
     const monitor = createSleepMonitor()
+    const stopRenewal = startRenewal({
+      certificates,
+      use: (pair) => {
+        server.setCertificate(pair)
+      },
+      monitor,
+      log,
+    })
     const power = createPower({
       blocker: NO_DISPLAY,
       monitor,
@@ -149,8 +155,17 @@ export function createApp(
         log.info(`[power] ${line}`)
       },
     })
+    const connecting = createLaunchConnect({
+      manager: () => core.connection(),
+      wanted: () => {
+        const config = core.services()?.current
+        return config?.mode === 'protect' && config.console.connectOnLaunch
+      },
+    })
+    launch = connecting
     cleanups.push(() => {
-      clearInterval(renewal)
+      connecting.stop()
+      stopRenewal()
       power.dispose()
       monitor.stop()
     })
@@ -160,7 +175,7 @@ export function createApp(
     log.info(
       `[app] ready at ${env.hosts.map((host) => hostUrl(host, env.publicPort)).join(', ')} (listening on ${String(port)})`,
     )
-    if (!devices.hasEditor()) {
+    if (!store.hasEditor()) {
       const { code } = pairing.createCode('editor')
       options.print(setupCodeText(code, env))
     }
@@ -175,7 +190,7 @@ export function createApp(
     const pid = sidecar?.pid() ?? null
     core.shutdown()
     await Promise.all([
-      within(HTTP_STOP_MS, http?.close()),
+      within(HTTP_STOP_MS, http?.close()).then(() => within(DEVICES_STOP_MS, devices?.close())),
       within(GO2RTC_STOP_MS, sidecar?.stop()).then((stopped) => {
         if (stopped || pid === null) return
         log.warn('[app] go2rtc did not stop in time and was ended')

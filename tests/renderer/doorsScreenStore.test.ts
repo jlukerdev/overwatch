@@ -57,6 +57,7 @@ function fakeBridge(overrides: Partial<ViewProtectApi>): Fake {
     onCameraState: none,
     onDoorStates: none,
     onWindowState: none,
+    onStateChanged: none,
     onDoorsScreen: (listener) => {
       listeners.add(listener)
       return () => {

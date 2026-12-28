@@ -276,6 +276,12 @@ export const AppStateSchema = z.object({
   connection: ConnectionStatusSchema,
   /** The inventory as main last read it (CAM-1). Empty before the first successful connect. */
   cameras: z.array(CameraSchema),
+  /**
+   * OverWatch Server only: a fingerprint of the active mode's stored View list and of the door links.
+   * Sent back as `base` with a save, so that a page that missed another device's change cannot undo
+   * it (the whole list is saved at once). Absent in the desktop app, which has one window.
+   */
+  revisions: z.object({ views: z.string(), doorLinks: z.string() }).optional(),
 })
 export type AppState = z.infer<typeof AppStateSchema>
 
@@ -521,6 +527,8 @@ export const SetViewsInputSchema = z
     views: z.array(ViewSchema),
     lastViewId: z.string().min(1).nullable(),
     mode: AppModeSchema,
+    /** `AppState.revisions.views` the list was built from, when the state had one. */
+    base: z.string().optional(),
   })
   .check((ctx) => {
     const { views, lastViewId } = ctx.value
@@ -656,7 +664,11 @@ export type SetStreamsInput = z.infer<typeof SetStreamsInputSchema>
  * stay non-empty strings, exactly what `config.json` can hold. No check against the inventory or the
  * door list: a link to a camera or door the app cannot see right now is kept, never pruned (DOOR-0/2).
  */
-export const SetDoorLinksInputSchema = z.object({ links: DoorLinksSchema.unwrap() })
+export const SetDoorLinksInputSchema = z.object({
+  links: DoorLinksSchema.unwrap(),
+  /** `AppState.revisions.doorLinks` the map was built from, when the state had one. */
+  base: z.string().optional(),
+})
 export type SetDoorLinksInput = z.infer<typeof SetDoorLinksInputSchema>
 
 /**
@@ -1177,6 +1189,11 @@ export const IPC_EVENTS = {
    * a renderer that mounts late or reloads still knows.
    */
   windowState: { channel: 'vp:event/windowState', payload: WindowStateSchema },
+  /**
+   * OverWatch Server only: another device changed the settings, Views, streams or stored secrets.
+   * Carries nothing; the page asks `getState` again. The desktop app never sends it.
+   */
+  stateChanged: { channel: 'vp:event/stateChanged', payload: z.null() },
 } as const
 
 // What Phase 2 deliberately does **not** add to this contract:
@@ -1276,6 +1293,8 @@ export interface ViewProtectApi {
   onRecover(listener: (event: Recover) => void): Unsubscribe
   /** WIN-2: the window entered or left full screen, and the state once per load. */
   onWindowState(listener: (state: WindowState) => void): Unsubscribe
+  /** OverWatch Server: another device changed something; read the state again. */
+  onStateChanged(listener: () => void): Unsubscribe
 }
 
 // Imported for the signatures above; re-exported so the renderer can take the whole contract plus

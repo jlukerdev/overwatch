@@ -42,8 +42,7 @@ export function isLastEditor(devices: readonly Device[], device: Device): boolea
 }
 
 /** Whole minutes left on a code, rounded up; `null` once it has expired. */
-export function codeExpiryText(expiresAt: number, nowMs: number): string | null {
-  const left = expiresAt - nowMs
+export function codeExpiryText(left: number): string | null {
   if (left <= 0) return null
   const minutes = Math.ceil(left / MINUTE)
   return `Works once, for the next ${minutes === 1 ? 'minute' : `${String(minutes)} minutes`}.`

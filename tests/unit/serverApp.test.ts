@@ -125,6 +125,25 @@ describe('start', () => {
     await expect(make({ key: 'z'.repeat(40) }).app.start()).rejects.toThrow(/ca\.key\.enc/)
   })
 
+  it('refuses settings from a newer version and changes nothing', async () => {
+    const newer = JSON.stringify({ schemaVersion: CONFIG_SCHEMA_VERSION + 1, views: ['kept'] })
+    await mkdir(env.dataDir)
+    await writeFile(join(env.dataDir, 'config.json'), newer)
+    const before = await snapshot()
+    const { app } = make()
+    await expect(app.start()).rejects.toThrow(/config\.json was written by a newer/)
+    expect(await snapshot()).toEqual(before)
+    expect(app.core.services()).toBeNull()
+  })
+
+  it('still starts with damaged settings, and keeps the file', async () => {
+    await mkdir(env.dataDir)
+    await writeFile(join(env.dataDir, 'config.json'), 'not json')
+    expect(await make().app.start()).toBeGreaterThan(0)
+    const aside = (await readdir(env.dataDir)).find((name) => name.startsWith('config.corrupt'))
+    expect(await readFile(join(env.dataDir, aside ?? ''), 'utf8')).toBe('not json')
+  })
+
   it('says plainly what is wrong with the port, the web files and the data folder', async () => {
     const taken = createServer()
     await new Promise<void>((resolve) => taken.listen(0, resolve))

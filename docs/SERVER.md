@@ -269,7 +269,7 @@ Settings, Views, pairings and the certificate are kept. Video stops for a moment
 OVERWATCH_IMAGE=ghcr.io/jlukerdev/overwatch-server:2.0.0
 ```
 
-**Go back to an older version.** An older version cannot always read data that a newer one has saved. It may refuse to start, or start with empty settings. So go back in this order:
+**Go back to an older version.** An older version cannot always read data that a newer one has saved. If it can tell, it refuses to start and changes nothing. After a smaller change it may start, but with some settings missing. So go back in this order:
 
 1. Set `OVERWATCH_IMAGE` in `.env` to the older version.
 2. Restore the backup you made before the update, as in step 8.

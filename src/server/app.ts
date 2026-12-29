@@ -9,6 +9,7 @@ import { createPower } from '../core/power'
 import { SECRETS_FILE_NAME, type CryptoPort } from '../core/secrets/secrets'
 import { createCalls } from './calls'
 import { encryptedTlsFiles, openCertificates } from './certificates'
+import { assertConfigNotNewer } from './configVersion'
 import { openDeviceStore, type DeviceStore } from './devices'
 import type { ServerEnv } from './env'
 import { hostUrl } from './hosts'
@@ -90,6 +91,7 @@ export function createApp(
       join(env.dataDir, SECRETS_FILE_NAME),
       ...encryptedTlsFiles(env.dataDir),
     ])
+    await assertConfigNotNewer(env.dataDir)
     const files = await loadStaticFiles(env.webDir)
     const certificates = await openCertificates({
       dataDir: env.dataDir,

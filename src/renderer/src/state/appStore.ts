@@ -471,7 +471,15 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
       }
       // A later call owns the state now.
       if (call !== doorsScreenCalls) return result
-      if (!open || !result.ok) set({ doorsScreen: NO_DOORS_SCREEN })
+      if (!open) set({ doorsScreen: NO_DOORS_SCREEN })
+      else if (!result.ok) {
+        // `network`: a browser that cannot reach its server (DEV-5) says so. Anything else is main
+        // still starting, which is a wait.
+        const { error } = result
+        set({
+          doorsScreen: error.kind === 'network' ? { ...NO_DOORS_SCREEN, error } : NO_DOORS_SCREEN,
+        })
+      }
       // A push that landed while the call was out is newer than its answer.
       else if (doorsScreenPushes === pushesBefore) set({ doorsScreen: result.value })
       return result

@@ -121,6 +121,7 @@ async function openApp(session: PairedSession): Promise<void> {
       window.clearTimeout(timer as number)
     },
     now: () => performance.now(),
+    newId: () => crypto.randomUUID(),
     fullScreen: createFullScreen(document),
     keepAwake: keepAwake(),
     onSteady: () => {

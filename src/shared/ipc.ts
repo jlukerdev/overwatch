@@ -119,6 +119,11 @@ export const IPC_ERROR_KINDS = [
   'network',
   /** The console's answer did not match the contract. */
   'invalid-response',
+  /**
+   * Only in a browser on an OverWatch Server (DEV-5): a door request left this device and no answer
+   * came back, so the door may have changed. Shown as a warning, never as a failure (DOOR-3).
+   */
+  'outcome-unknown',
   /** Anything else. The message is still safe to show; the detail went to main's log. */
   'internal',
 ] as const

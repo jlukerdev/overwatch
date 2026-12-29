@@ -68,8 +68,7 @@ import {
   reduceUnlockHold,
   unlockFailureMessage,
   unlockResultEvent,
-  unlockSuccessMessage,
-  unlockUnknownMessage,
+  unlockToast,
   type UnlockHoldEvent,
   type UnlockHoldState,
 } from './unlockHold'
@@ -152,16 +151,7 @@ export function UnlockButton({
         request
           .unlockDoor({ cameraRef: request.cameraRef })
           .then((result) => {
-            if (result.ok && result.value.outcome === 'unknown') {
-              showToast({ tone: 'warning', message: unlockUnknownMessage(result.value.cameraName) })
-            } else if (result.ok) {
-              showToast({ tone: 'success', message: unlockSuccessMessage(result.value.cameraName) })
-            } else {
-              showToast({
-                tone: 'error',
-                message: unlockFailureMessage(request.cameraName, result.error.message),
-              })
-            }
+            showToast(unlockToast(result, request.cameraName))
             step(unlockResultEvent(result))
           })
           .catch(() => {

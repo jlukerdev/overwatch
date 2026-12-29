@@ -26,10 +26,10 @@ export class SessionEndedError extends Error {
 /** Long enough for a console that is slow to answer; short enough that a dead network is noticed. */
 export const REQUEST_TIMEOUT_MS = 60_000
 
-export type Post = (path: string, body: unknown) => Promise<unknown>
+export type Post = (path: string, body: unknown, timeoutMs?: number) => Promise<unknown>
 
 export function createPost(fetchFn: typeof fetch): Post {
-  return async (path, body) => {
+  return async (path, body, timeoutMs = REQUEST_TIMEOUT_MS) => {
     let status: number
     let text: string
     try {
@@ -39,7 +39,7 @@ export function createPost(fetchFn: typeof fetch): Post {
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: wireStringify(body),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       })
       status = response.status
       text = await response.text()

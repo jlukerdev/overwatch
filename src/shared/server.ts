@@ -35,6 +35,14 @@ export const SESSION_ENDED_CLOSE = 4401
 export const HEARTBEAT_CHANNEL = 'heartbeat'
 export const HEARTBEAT_MS = 10_000
 
+/**
+ * The first message on `/api/events` after a heartbeat (DEV-5): the id of this one connection. A page
+ * names it in every door call, and the id dies with the connection. So a door watch ends with the page
+ * that asked for it, and a door request that was held up while the page was away is refused.
+ */
+export const HELLO_CHANNEL = 'hello'
+export const HelloSchema = z.object({ connection: z.uuid() })
+
 export const API_PATHS = {
   session: '/api/session',
   pair: '/api/pair',
@@ -83,10 +91,29 @@ export type PairInput = z.infer<typeof PairInputSchema>
 
 const CHANNELS = Object.values(IPC).map((call) => call.channel)
 
+/** The calls that start or end reading door state. Each needs `CallInput.connection`. */
+export const DOOR_WATCH_CHANNELS: ReadonlySet<string> = new Set([
+  IPC.watchDoors.channel,
+  IPC.watchDoorsScreen.channel,
+])
+/** The calls that change a physical door. Each needs `CallInput.connection` and `once`. */
+export const DOOR_CHANGE_CHANNELS: ReadonlySet<string> = new Set([
+  IPC.unlockDoor.channel,
+  IPC.doorAction.channel,
+  IPC.setDoorEmergency.channel,
+])
+
 /** `payload` is validated by the channel's own schema, in the router (src/core/ipc/handlers.ts). */
 export const CallInputSchema = z.object({
   channel: z.string().refine((channel) => CHANNELS.includes(channel), { message: 'unknown call' }),
   payload: z.unknown().optional(),
+  /** The caller's events connection (HELLO_CHANNEL). Only for door calls. */
+  connection: z.uuid().optional(),
+  /**
+   * New for each confirmed door action. A browser may send a POST again by itself when the connection
+   * broke, and a second unlock is a second door release: the server acts on each id once (DOOR-3).
+   */
+  once: z.uuid().optional(),
 })
 export type CallInput = z.infer<typeof CallInputSchema>
 

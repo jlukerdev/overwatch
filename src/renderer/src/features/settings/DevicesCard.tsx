@@ -243,7 +243,9 @@ export function DevicesCard({ server }: { readonly server: ViewProtectServerApi 
       own &&
       !(await confirmDialog({
         title: 'Make this device View-only?',
-        message: 'You will not be able to change settings here. Another Editor can undo this.',
+        message:
+          'You will not be able to change settings here. Cameras and doors still work. ' +
+          'Another Editor can undo this.',
         confirmLabel: 'Make View-only',
       }))
     ) {
@@ -558,7 +560,11 @@ const ROLE_CHOICES: readonly {
   readonly hint: string
   readonly icon: JSX.Element
 }[] = [
-  { role: 'viewer', hint: 'Watches cameras, and can make Views of its own.', icon: <GridIcon /> },
+  {
+    role: 'viewer',
+    hint: 'Watches cameras, uses the doors, and can make Views of its own.',
+    icon: <GridIcon />,
+  },
   {
     role: 'editor',
     hint: 'Also changes global Views, cameras and settings, and pairs devices.',

@@ -249,6 +249,8 @@ describe('the screen body', () => {
     expect(doorsErrorHint(error('disabled'))).toMatch(/Enable UniFi Access/)
     // Nothing in Settings fixes a console that is down; its own message says what happened.
     expect(doorsErrorHint(error('network'))).toBeNull()
+    expect(doorsErrorHint(error('network'), false)).toBeNull()
+    expect(doorsErrorHint(error('auth'), false)).toBe('An Editor device can fix this in Settings.')
     expect(doorsErrorHint(error('timeout'))).toBeNull()
   })
 })

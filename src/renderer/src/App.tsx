@@ -74,7 +74,7 @@ import { useFullScreen } from './features/window/useFullScreen'
 import { initialScreen, type Screen } from './initialScreen'
 import { navClass } from './navClass'
 import { navScreens, screenAvailable, type NavScreen } from './navScreens'
-import { canEdit, doorsAvailable } from './state/access'
+import { canEdit } from './state/access'
 import { useAppStore } from './state/appStore'
 import { blockUnload, confirmLeave } from './state/unsavedGuard'
 import { ConfirmHost, confirmDialog } from './ui/ConfirmDialog'
@@ -105,8 +105,7 @@ export function App(): JSX.Element {
   const load = useAppStore((s) => s.load)
   const subscribe = useAppStore((s) => s.subscribe)
   // DOOR-0: the saved switch, not Settings' unsaved checkbox.
-  const accessEnabled =
-    useAppStore((s) => s.settings?.console.accessEnabled ?? false) && doorsAvailable()
+  const accessEnabled = useAppStore((s) => s.settings?.console.accessEnabled ?? false)
   // MODE-1: Protect until the first load says otherwise.
   const loadedMode = useAppStore((s) => s.settings?.mode ?? null)
   const mode = loadedMode ?? 'protect'

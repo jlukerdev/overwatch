@@ -9,6 +9,7 @@ import {
   DEVICE_CALLS,
   HEARTBEAT_CHANNEL,
   HEARTBEAT_MS,
+  HELLO_CHANNEL,
   SESSION_ENDED_CLOSE,
 } from '@shared/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -299,35 +300,37 @@ describe('the video proxy', () => {
 })
 
 describe('events', () => {
-  it('starts with the state, then sends what the core emits, but nothing about doors', async () => {
+  it('starts with the state, then sends what the core emits, doors included', async () => {
     const page = h.open(API_PATHS.events, viewer.cookie)
     await vi.waitFor(() => {
-      expect(page.received).toHaveLength(4)
+      expect(page.received).toHaveLength(5)
     })
     const channels = page.received.map((text) => (JSON.parse(text) as { channel: string }).channel)
     expect(channels).toEqual([
       HEARTBEAT_CHANNEL,
+      HELLO_CHANNEL,
       IPC_EVENTS.connection.channel,
       IPC_EVENTS.cameras.channel,
       IPC_EVENTS.streamRuntime.channel,
     ])
-    h.server.broadcast(IPC_EVENTS.doorStates.channel, { door: 'secret' })
-    h.server.broadcast(IPC_EVENTS.doorsScreen.channel, { door: 'secret' })
     h.server.broadcast('vp:event/unknown', {})
-    h.server.broadcast(IPC_EVENTS.recover.channel, { reason: 'resume' })
+    h.server.broadcast(IPC_EVENTS.windowState.channel, {})
+    const sent = [
+      IPC_EVENTS.recover.channel,
+      IPC_EVENTS.doorStates.channel,
+      IPC_EVENTS.doorsScreen.channel,
+    ].map((channel) => ({ channel, payload: { some: 'thing' } }))
+    for (const { channel, payload } of sent) h.server.broadcast(channel, payload)
     await vi.waitFor(() => {
-      expect(page.received).toHaveLength(5)
+      expect(page.received).toHaveLength(8)
     })
-    expect(JSON.parse(page.received[4] ?? '')).toEqual({
-      channel: IPC_EVENTS.recover.channel,
-      payload: { reason: 'resume' },
-    })
+    expect(page.received.slice(5).map((text) => JSON.parse(text) as unknown)).toEqual(sent)
   })
 
   it("tells every page about an Editor's change, and of nothing else", async () => {
     const page = h.open(API_PATHS.events, viewer.cookie)
     await vi.waitFor(() => {
-      expect(page.received).toHaveLength(4)
+      expect(page.received).toHaveLength(5)
     })
     const call = (name: keyof typeof IPC, payload: unknown, who = editor) =>
       h.post(API_PATHS.call, { channel: IPC[name].channel, payload }, who.cookie)
@@ -376,8 +379,10 @@ describe('events', () => {
   })
 
   it('drops a page that does not answer pings or stops reading', async () => {
+    const onGone = vi.fn()
     const hub = createEventsHub({
       connections: createConnections(),
+      onGone,
       log: testLog(),
       greeting: () => [],
       onAlive: () => undefined,
@@ -418,6 +423,9 @@ describe('events', () => {
     for (const client of [alive, dead]) client.terminate()
     hub.close()
     server.close()
+    // Once each, whichever way it went.
+    expect(onGone).toHaveBeenCalledTimes(2)
+    expect(new Set(onGone.mock.calls.flat()).size).toBe(2)
   })
 })
 

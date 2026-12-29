@@ -37,6 +37,7 @@ function setup() {
     onMessage: vi.fn(),
     onOpen: vi.fn(),
     onFailed: vi.fn(),
+    onLost: vi.fn(),
     onSessionEnded: vi.fn(),
   }
   const last = (): SocketLike & { closed: boolean } => {
@@ -182,5 +183,29 @@ describe('a silent socket', () => {
     t.last().onmessage?.({ data: 'x' })
     t.fire()
     expect(t.deps.onSteady).toHaveBeenCalledTimes(1)
+  })
+
+  it('is live while open and heard from, and reports each open connection it loses once', () => {
+    const t = setup()
+    t.events.start()
+    expect(t.events.isLive()).toBe(false)
+    t.last().onclose?.({ code: 1006 })
+    expect(t.deps.onLost).not.toHaveBeenCalled()
+    t.fire()
+    t.last().onopen?.()
+    expect(t.events.isLive()).toBe(true)
+    t.pass(SILENCE_LIMIT_MS)
+    expect(t.events.isLive()).toBe(false)
+    t.events.wake(false)
+    expect(t.deps.onLost).toHaveBeenCalledTimes(1)
+    t.last().onopen?.()
+    t.last().onclose?.({ code: 1006 })
+    expect(t.deps.onLost).toHaveBeenCalledTimes(2)
+    t.fire()
+    t.last().onopen?.()
+    t.events.stop()
+    t.events.stop()
+    expect(t.deps.onLost).toHaveBeenCalledTimes(3)
+    expect(t.events.isLive()).toBe(false)
   })
 })

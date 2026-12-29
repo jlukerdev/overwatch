@@ -9,10 +9,11 @@ export type CallName = keyof typeof IPC
  * `own`: a setting in the caller's own device record, which only its own pages are told about. `views`:
  * its own Views are its own, global ones an Editor's (./calls.ts decides, per change). `editor`: an
  * Editor's change, which every page is told about. `editorOnly`: an
- * Editor's call that changes nothing they show. `browser`: the page answers it itself. `doors`: for
- * everyone, but not before F2.0.0-5.
+ * Editor's call that changes nothing they show. `browser`: the page answers it itself. `doorWatch` and
+ * `doorChange`: for everyone (DEV-5), but only from a page that is connected (./calls.ts).
  */
-type CallPolicy = 'everyone' | 'own' | 'views' | 'editor' | 'editorOnly' | 'browser' | 'doors'
+type CallPolicy =
+  'everyone' | 'own' | 'views' | 'editor' | 'editorOnly' | 'browser' | 'doorWatch' | 'doorChange'
 
 export const CALL_POLICY: Readonly<Record<CallName, CallPolicy>> = {
   getState: 'everyone',
@@ -42,11 +43,11 @@ export const CALL_POLICY: Readonly<Record<CallName, CallPolicy>> = {
   setLaunchFullScreen: 'own',
   setViewVisible: 'browser',
   setFullScreen: 'browser',
-  unlockDoor: 'doors',
-  watchDoors: 'doors',
-  watchDoorsScreen: 'doors',
-  doorAction: 'doors',
-  setDoorEmergency: 'doors',
+  unlockDoor: 'doorChange',
+  watchDoors: 'doorWatch',
+  watchDoorsScreen: 'doorWatch',
+  doorAction: 'doorChange',
+  setDoorEmergency: 'doorChange',
 }
 
 export const EVENT_POLICY: Readonly<Record<keyof typeof IPC_EVENTS, boolean>> = {
@@ -57,9 +58,9 @@ export const EVENT_POLICY: Readonly<Record<keyof typeof IPC_EVENTS, boolean>> = 
   streamRuntime: true,
   recover: true,
   stateChanged: true,
-  // F2.0.0-5.
-  doorStates: false,
-  doorsScreen: false,
+  // To every page; one that shows no doors drops them.
+  doorStates: true,
+  doorsScreen: true,
   // The browser's own.
   windowState: false,
 }
@@ -92,13 +93,13 @@ export function refuseCall(name: CallName, role: DeviceRole): IpcResult<never> |
     case 'everyone':
     case 'own':
     case 'views':
+    case 'doorWatch':
+    case 'doorChange':
       return null
     case 'editor':
     case 'editorOnly':
       return role === 'editor' ? null : editorsOnly()
     case 'browser':
       return ipcFail('disabled', 'This is handled by the browser, not by the server.')
-    case 'doors':
-      return ipcFail('disabled', 'Doors are not available on the server yet.')
   }
 }

@@ -2,12 +2,19 @@
 import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { IPC, type AppState } from '@shared/ipc'
-import { API_PATHS, DEVICE_CALLS, type Device, type PairingCode } from '@shared/server'
+import {
+  API_PATHS,
+  DEVICE_CALLS,
+  DOOR_CHANGE_CHANNELS,
+  DOOR_WATCH_CHANNELS,
+  type Device,
+  type PairingCode,
+} from '@shared/server'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSecretsStore } from '../../src/core/secrets/secrets'
 import { MAX_BODY_BYTES, SESSION_COOKIE } from '../../src/server/httpServer'
 import { createKeyCrypto } from '../../src/server/keyCrypto'
-import { CALL_POLICY, type CallName } from '../../src/server/policy'
+import { CALL_POLICY, refuseCall, type CallName } from '../../src/server/policy'
 import { startHarness, TEST_KEY, type Harness, type Paired, type Reply } from './serverHarness'
 
 for (const method of ['log', 'warn', 'error'] as const) {
@@ -118,23 +125,14 @@ describe('with one server', () => {
       }
     })
 
-    it('doors are refused for everyone, before anything reads the request', async () => {
-      const connection = h.core.connection()
-      if (connection === null) throw new Error('no connection manager')
-      const spies = (['unlockDoor', 'doorAction', 'setDoorEmergency', 'watchDoors'] as const).map(
-        (method) => vi.spyOn(connection, method),
-      )
-      expect(of('doors')).toHaveLength(5)
-      for (const { cookie } of [editor, viewer]) {
-        for (const name of of('doors')) {
-          const payload = { cameraRef: 'c', doorId: 'd', action: 'unlock', watching: true }
-          expect(errorOf(await call(name, payload, cookie))).toMatchObject({
-            kind: 'disabled',
-            message: 'Doors are not available on the server yet.',
-          })
-        }
+    it('the door calls are the ones the contract lists, and open to both roles', () => {
+      const channels = (policy: string): Set<string> =>
+        new Set(of(policy).map((name) => IPC[name].channel))
+      expect(channels('doorWatch')).toEqual(DOOR_WATCH_CHANNELS)
+      expect(channels('doorChange')).toEqual(DOOR_CHANGE_CHANNELS)
+      for (const name of [...of('doorWatch'), ...of('doorChange')]) {
+        expect([refuseCall(name, 'editor'), refuseCall(name, 'viewer')]).toEqual([null, null])
       }
-      for (const spy of spies) expect(spy).not.toHaveBeenCalled()
     })
 
     it('the calls for everyone reach the backend', async () => {

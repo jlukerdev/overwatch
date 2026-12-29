@@ -1,11 +1,13 @@
 // `/api/events`: what Electron's `webContents.send` is on the desktop. One WebSocket per open page,
 // server to browser only. A page asks for the state when it connects, so an event is never kept for
 // one that is not there.
+import { randomUUID } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import {
   HEARTBEAT_CHANNEL,
   HEARTBEAT_MS,
+  HELLO_CHANNEL,
   SESSION_ENDED_CLOSE,
   type EventMessage,
 } from '@shared/server'
@@ -35,6 +37,8 @@ export interface EventsHub {
    */
   broadcast(channel: string, payload: unknown, deviceId?: string): void
   isOnline(deviceId: string): boolean
+  /** Whether this connection (HELLO_CHANNEL) is open now and belongs to this device. */
+  isLive(connection: string, deviceId: string): boolean
   /** Makes the device's pages connect again, which is when they check who they are. */
   reconnect(deviceId: string): void
   close(): void
@@ -46,14 +50,22 @@ export interface EventsHubOptions {
   readonly greeting: () => readonly EventMessage[]
   /** The device answered a ping or opened or closed a page. */
   readonly onAlive: (deviceId: string) => void
+  /** A connection ended or is being ended. Once, before anything else can happen on it. */
+  readonly onGone: (connection: string) => void
   readonly log: ServerLog
   readonly pingEveryMs?: number
   readonly heartbeatMs?: number
   readonly maxBacklogBytes?: number
 }
 
+interface Page {
+  readonly deviceId: string
+  readonly connection: string
+  answered: boolean
+}
+
 export function createEventsHub(options: EventsHubOptions): EventsHub {
-  const { connections, onAlive, log } = options
+  const { connections, onAlive, onGone, log } = options
   const maxBacklog = options.maxBacklogBytes ?? MAX_BACKLOG_BYTES
   const server = new WebSocketServer({
     noServer: true,
@@ -61,19 +73,31 @@ export function createEventsHub(options: EventsHubOptions): EventsHub {
     maxPayload: 1024,
     perMessageDeflate: false,
   })
-  const pages = new Map<WebSocket, { readonly deviceId: string; answered: boolean }>()
+  const pages = new Map<WebSocket, Page>()
+  /** Connection → device. One that is closing is in `pages` a little longer, but no longer here. */
+  const live = new Map<string, string>()
 
-  function send(page: WebSocket, text: string): void {
+  function leave({ connection }: Page): void {
+    if (live.delete(connection)) onGone(connection)
+  }
+
+  function cut(page: WebSocket, state: Page): void {
+    leave(state)
+    page.terminate()
+  }
+
+  function send(page: WebSocket, state: Page, text: string): void {
     if (page.readyState !== page.OPEN) return
     if (page.bufferedAmount > maxBacklog) {
       log.warn('[events] a page stopped reading and was disconnected')
-      page.terminate()
+      cut(page, state)
       return
     }
     page.send(text)
   }
 
-  function close(page: WebSocket, code: number): void {
+  function close(page: WebSocket, state: Page, code: number): void {
+    leave(state)
     page.close(code)
     setTimeout(() => {
       page.terminate()
@@ -83,7 +107,7 @@ export function createEventsHub(options: EventsHubOptions): EventsHub {
   const pinger = setInterval(() => {
     for (const [page, state] of pages) {
       if (!state.answered) {
-        page.terminate()
+        cut(page, state)
         continue
       }
       state.answered = false
@@ -97,38 +121,44 @@ export function createEventsHub(options: EventsHubOptions): EventsHub {
     payload: null,
   } satisfies EventMessage)
   const heart = setInterval(() => {
-    for (const page of pages.keys()) send(page, heartbeat)
+    for (const [page, state] of pages) send(page, state, heartbeat)
   }, options.heartbeatMs ?? HEARTBEAT_MS)
   heart.unref()
 
   return {
     accept(deviceId, req, socket, head) {
       server.handleUpgrade(req, socket, head, (page) => {
-        const state = { deviceId, answered: true }
+        const connection = randomUUID()
+        const state: Page = { deviceId, connection, answered: true }
         pages.set(page, state)
+        live.set(connection, deviceId)
         const forget = connections.add(deviceId, () => {
           // Out of the map at once, so nothing more is sent while the close is under way.
           pages.delete(page)
-          close(page, SESSION_ENDED_CLOSE)
+          close(page, state, SESSION_ENDED_CLOSE)
         })
         page.on('pong', () => {
           state.answered = true
           onAlive(deviceId)
         })
         page.on('message', () => {
-          close(page, POLICY_VIOLATION)
+          close(page, state, POLICY_VIOLATION)
         })
         page.on('error', () => {
-          page.terminate()
+          cut(page, state)
         })
         page.on('close', () => {
           pages.delete(page)
+          leave(state)
           forget()
           onAlive(deviceId)
         })
         onAlive(deviceId)
-        send(page, heartbeat)
-        for (const message of options.greeting()) send(page, wireStringify(message))
+        send(page, state, heartbeat)
+        const hello: EventMessage = { channel: HELLO_CHANNEL, payload: { connection } }
+        for (const message of [hello, ...options.greeting()]) {
+          send(page, state, wireStringify(message))
+        }
       })
     },
     broadcast(channel, payload, deviceId) {
@@ -136,17 +166,20 @@ export function createEventsHub(options: EventsHubOptions): EventsHub {
       const message: EventMessage = { channel, payload }
       const text = wireStringify(message)
       for (const [page, state] of pages) {
-        if (deviceId === undefined || state.deviceId === deviceId) send(page, text)
+        if (deviceId === undefined || state.deviceId === deviceId) send(page, state, text)
       }
     },
     isOnline: (deviceId) => [...pages.values()].some((state) => state.deviceId === deviceId),
+    isLive: (connection, deviceId) => live.get(connection) === deviceId,
     reconnect(deviceId) {
-      for (const [page, state] of pages) if (state.deviceId === deviceId) close(page, RESTART)
+      for (const [page, state] of pages) {
+        if (state.deviceId === deviceId) close(page, state, RESTART)
+      }
     },
     close() {
       clearInterval(pinger)
       clearInterval(heart)
-      for (const page of pages.keys()) close(page, GOING_AWAY)
+      for (const [page, state] of pages) close(page, state, GOING_AWAY)
     },
   }
 }

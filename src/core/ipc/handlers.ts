@@ -59,7 +59,7 @@ import type { Config } from '../config/schema'
 import type { ConfigStore } from '../config/store'
 import { ViewChangeError } from '../config/viewChangeError'
 import { accessEndpoint, protectEndpoint, type ConsoleEndpoint } from '../console/endpoints'
-import type { ConnectionManager } from '../connection'
+import type { ConnectionManager, DoorCaller } from '../connection'
 import type { Power } from '../power'
 import { SecretsError, type Secrets, type SecretsStore } from '../secrets/secrets'
 import { StreamRegistryError, type StreamRegistry } from '../streams/registry'
@@ -79,8 +79,11 @@ import {
 } from '../tls/pinning'
 import { toIpcError } from './errors'
 
-/** One channel's handler: a payload in, a contract result out. It never rejects (rule 3). */
-export type IpcHandler = (payload: unknown) => Promise<IpcResult<unknown>>
+/**
+ * One channel's handler: a payload in, a contract result out. It never rejects (rule 3). `caller` is
+ * who asks, for the door calls only (DEV-5): OverWatch Server sets it, the desktop app never does.
+ */
+export type IpcHandler = (payload: unknown, caller?: DoorCaller) => Promise<IpcResult<unknown>>
 
 /**
  * The slice of Electron's `ipcMain` this module uses. Declared structurally so nothing here imports
@@ -324,9 +327,9 @@ export function createIpcRouter(deps: IpcRouterDeps): ReadonlyMap<string, IpcHan
       readonly request: z.ZodType<Req>
       readonly value: z.ZodType<Value>
     },
-    body: (input: Req, ready: Ready) => Promise<IpcResult<Value>>,
+    body: (input: Req, ready: Ready, caller?: DoorCaller) => Promise<IpcResult<Value>>,
   ): void {
-    router.set(spec.channel, async (payload) => {
+    router.set(spec.channel, async (payload, caller) => {
       const request = spec.request.safeParse(payload)
       if (!request.success) {
         return ipcFail('invalid-request', `${spec.channel}: ${firstIssue(request.error)}`)
@@ -338,7 +341,7 @@ export function createIpcRouter(deps: IpcRouterDeps): ReadonlyMap<string, IpcHan
         return ipcFail('not-ready', NOT_READY, { retryable: true })
       }
       try {
-        return await body(request.data, { services, manager })
+        return await body(request.data, { services, manager }, caller)
       } catch (err) {
         return { ok: false, error: toIpcError(err) }
       }
@@ -841,20 +844,22 @@ export function createIpcRouter(deps: IpcRouterDeps): ReadonlyMap<string, IpcHan
   // with `retryable: false` on every failure, so it is passed through as is. No perf-run block: the
   // harness never presses the unlock control, and nothing it shows the renderer (`settingsView`)
   // touches `doorLinks` or the Access switch, so an unlock during a run is the user's own.
-  on(IPC.unlockDoor, (input, ready) => ready.manager.unlockDoor(input.cameraRef))
+  on(IPC.unlockDoor, (input, ready, caller) => ready.manager.unlockDoor(input.cameraRef, caller))
 
   // DOOR-6 (P5.5). Before the services are ready this answers `not-ready` like the door handlers
   // above (rule 2) rather than an empty map: the renderer can tell "main is not up" from "nothing is
   // known", and asks again. No perf-run block, deliberately: watching changes no config, and the
   // harness's Views link no doors unless the user's own `doorLinks` do — in which case the lock
   // state shown is real. DOOR-0 and every other precondition are the manager's.
-  on(IPC.watchDoors, (input, ready) => Promise.resolve(ready.manager.watchDoors(input.watching)))
+  on(IPC.watchDoors, (input, ready, caller) =>
+    Promise.resolve(ready.manager.watchDoors(input.watching, caller)),
+  )
 
   // P5.6. `not-ready` before the services are up, like `watchDoors`; after that it never fails for
   // a console reason (the reason is the state's `error`). No perf-run block: opening the Doors
   // screen changes no config, and what it shows is the console's own doors.
-  on(IPC.watchDoorsScreen, (input, ready) =>
-    Promise.resolve(ready.manager.watchDoorsScreen(input.open)),
+  on(IPC.watchDoorsScreen, (input, ready, caller) =>
+    Promise.resolve(ready.manager.watchDoorsScreen(input.open, caller)),
   )
 
   // DOOR-3/4/5 (P5.6): **changes a physical door.** The payload has passed `DoorActionInputSchema`
@@ -865,11 +870,11 @@ export function createIpcRouter(deps: IpcRouterDeps): ReadonlyMap<string, IpcHan
   // answers an `IpcResult` with `retryable: false` on every failure, so it is passed through as is.
   // No perf-run block, as for `unlockDoor`: the harness never opens the Doors screen, and nothing
   // it shows the renderer (`settingsView`) touches Access.
-  on(IPC.doorAction, (input, ready) => ready.manager.doorAction(input))
+  on(IPC.doorAction, (input, ready, caller) => ready.manager.doorAction(input, caller))
 
   // DOOR-3/4/5 (P5.6): **changes every door.** Both flags `true` is refused by the schema above
   // this line; the manager applies DOOR-0, sends the one PUT and writes the log. Passed through.
-  on(IPC.setDoorEmergency, (input, ready) => ready.manager.setDoorEmergency(input))
+  on(IPC.setDoorEmergency, (input, ready, caller) => ready.manager.setDoorEmergency(input, caller))
 
   on(IPC.setAccessPolling, async (input, ready) => {
     // DOOR-6 (P5.6). Local config only: no Access call and no DOOR-0 refusal, like `setDoorLinks` —
@@ -1157,7 +1162,7 @@ export function registerIpcHandlers(
 ): () => void {
   for (const [channel, handler] of router) {
     // The `IpcMainInvokeEvent` is deliberately dropped: it carries `sender` and `ports`, and no
-    // handler has any business with either.
+    // handler has any business with either. Nor is a `caller` ever passed: it is the one window.
     ipcMain.handle(channel, (_event: unknown, payload: unknown) => handler(payload))
   }
   let disposed = false

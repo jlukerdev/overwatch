@@ -104,7 +104,7 @@
   <div class="wrap">
     <p class="kicker">OverWatch · User guide</p>
     <h1>Up and watching in seven steps</h1>
-    <p>A quick tour of the main features, in the order you'll meet them. No UniFi console? OverWatch also plays <a href="#rtsp">any camera with an RTSP address</a>.</p>
+    <p>A quick tour of the main features, in the order you'll meet them. No UniFi console? OverWatch also plays <a href="#rtsp">any camera with an RTSP address</a>. For iPads and other browsers, there's <a href="#server">OverWatch Server</a>.</p>
     <ol class="toc">
       <li><a href="#connect">Connect</a></li>
       <li><a href="#cameras">Cameras</a></li>
@@ -259,6 +259,18 @@
       <li>Build Views and watch them on <b>Live</b> as in steps 3 to 6. A cell with several cameras rotates on a timer.</li>
     </ol>
     <p>This mode has no camera thumbnails, no switching on motion and no doors. Once saved, an address is never shown again. Each mode keeps its own Views, and switching back to UniFi Protect loses nothing.</p>
+  </section>
+
+  <section class="alt" id="server">
+    <p class="kicker">On iPads and other browsers</p>
+    <h2>OverWatch Server</h2>
+    <p>OverWatch Server puts the same screens in a browser. It runs in Docker on one computer that stays on: a Raspberry Pi 5, a Windows 11 PC or a Mac. iPads and other computers on your network open it and share one set of cameras and Views. The desktop app doesn't need it.</p>
+    <ol>
+      <li>Install it by following the <a href="https://github.com/jlukerdev/overwatch/blob/main/docs/SERVER.md">server guide</a>.</li>
+      <li>Open the server's address on a computer and pair it with the setup code from the server's log. In <b>Settings</b>, connect your console as in step 1.</li>
+      <li>To add an iPad, open <b>Settings → Devices</b> on the first device, press <b>Pair a device</b> and choose a role. Enter the code it gives you on the iPad.</li>
+    </ol>
+    <p>An <b>Editor</b> can change the shared Views, cameras and settings. A <b>View-only</b> device watches, and can still make Views of its own. Every paired device can use the doors. Keep the server on your own network: never make it reachable from the internet.</p>
   </section>
 </main>
 

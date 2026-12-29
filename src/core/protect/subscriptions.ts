@@ -9,8 +9,9 @@
 //     P0.3 §5/§7). So an upgrade has to take a permit from the **same** `RateLimiter` the REST
 //     client uses (R9), and a 4500 has to feed the 429's `windowMs` back into it with `penalize()`.
 //     Reconnects are upgrades too, which is why the backoff lives here and not in the caller.
-//  2. **The console sends no keepalive.** In 9 minutes it sent **no pings** and did not close an
-//     idle socket (P0.3 §5), so nothing tells us a socket has died except TCP. That is also why
+//  2. **The console sends no keepalive.** In 9 minutes it sent **no pings** (P0.3 §5), so nothing
+//     tells us a socket has died except TCP. (Both sockets also close with code 1006 about every 10
+//     minutes, cause not established: SPEC §5.1, "Keepalive". That is routine.) No pings is also why
 //     `idleTimeoutMs` defaults to **off**: the feeds are legitimately silent for long stretches (the
 //     devices socket saw 0 messages in 9 minutes because nothing changed), and undici's connector
 //     already sets TCP keepalive on the socket, so an app-level idle timeout would mostly tear down

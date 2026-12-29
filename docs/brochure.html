@@ -222,6 +222,9 @@
   .qc--off { opacity: 0.35; }
   .row .ui.ui--streams { font-size: clamp(3.5px, 3.3cqw, 14px); }
   .ui--streams .doorgrid { grid-template-columns: minmax(0, 1fr); gap: 0.7em; }
+  /* The server row's shot: the same grid, framed as a tablet. */
+  .ui.ui--tablet { max-width: 84%; margin-inline: auto; border: 1.1em solid #1c2128; border-radius: 2.2em; }
+  .ui--tablet .ui-grid { grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(2, 1fr); aspect-ratio: 4 / 3; }
 
   /* ---- intro film: stacked scenes on a 16:10 stage, sized in cqw off the stage's width ---- */
   .film { display: grid; gap: 12px; min-width: 0; }
@@ -463,7 +466,7 @@
 
     <div class="hero__copy">
       <h1>Every camera.<br><em>One wall.</em></h1>
-      <p class="lede">A desktop app that shows your UniFi Protect cameras live, in grids you lay out yourself. It plays any camera with an RTSP address too.</p>
+      <p class="lede">A desktop app that shows your UniFi Protect cameras live, in grids you lay out yourself. It plays any camera with an RTSP address too. With OverWatch Server, iPads and other browsers on your network can watch as well.</p>
       <ul class="tags">
         <li>macOS</li>
         <li>Windows</li>
@@ -648,6 +651,24 @@
     </figure>
   </section>
 
+  <section class="row">
+    <div class="row__copy">
+      <p class="label">OverWatch Server · for iPads and browsers</p>
+      <h2>The same wall on an iPad</h2>
+      <p>OverWatch Server runs in Docker on one computer that stays on. iPads and other computers on your network open it in a browser, <b>share one set of cameras and Views</b>, and can unlock doors. Each device is paired once with a code.</p>
+    </div>
+    <figure class="shot" role="img" aria-label="A tablet showing a View of four cameras in its browser.">
+      <div class="ui ui--tablet">
+        <div class="ui-grid">
+          <div class="cell"><svg class="feed" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice"><use href="#s-porch"/></svg><span class="chip">Front Door</span></div>
+          <div class="cell"><svg class="feed" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice"><use href="#s-drive"/></svg><span class="chip">Driveway</span></div>
+          <div class="cell"><svg class="feed" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice"><use href="#s-garage"/></svg><span class="chip">Garage</span></div>
+          <div class="cell"><svg class="feed" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice"><use href="#s-yard"/></svg><span class="chip">Backyard</span></div>
+        </div>
+      </div>
+    </figure>
+  </section>
+
   <section class="extras" aria-label="More features">
     <div><h3>Rotating cells</h3><p>One cell cycles through several cameras, or jumps to the one that sees motion.</p></div>
     <div><h3>Quality per camera</h3><p>High where you need detail, low where you don't.</p></div>
@@ -660,7 +681,7 @@
   <div class="wrap">
     <p class="label">Stays on your network</p>
     <div class="local__words"><span>No cloud.</span><span>No account.</span></div>
-    <p>OverWatch talks only to your own UniFi console, using Ubiquiti's official API. In RTSP streams mode it talks only to your cameras. Your API key and stream addresses are encrypted by your computer's keystore.</p>
+    <p>OverWatch talks only to your own UniFi console, using Ubiquiti's official API. In RTSP streams mode it talks only to your cameras. Your API key and stream addresses are encrypted by your computer's keystore. OverWatch Server is for your own network too: it is never meant to be reachable from the internet.</p>
   </div>
 </section>
 
@@ -669,7 +690,7 @@
     <div class="needs">
       <div><p class="label">Mac</p><p>macOS 12 (Monterey) or later.</p></div>
       <div><p class="label">Windows</p><p>Windows 10 or 11.</p></div>
-      <div><p class="label">You'll need</p><p>A UniFi Protect console on your network or VPN, or cameras with an RTSP address. UniFi Access for doors.</p></div>
+      <div><p class="label">You'll need</p><p>A UniFi Protect console on your network or VPN, or cameras with an RTSP address. UniFi Access for doors. For OverWatch Server, a Raspberry Pi 5, Windows 11 PC or Mac that stays on and runs Docker.</p></div>
     </div>
     <p class="small">OverWatch is a personal project, not a Ubiquiti product. The film shows the running app with illustrated camera pictures; the other screens are illustrations.</p>
   </div>

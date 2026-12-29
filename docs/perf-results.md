@@ -101,6 +101,20 @@ Recovery is the only thing this run measured. Its CPU, RAM and dropped-frame num
 
 Not measured, and no re-run (user decision, 2026-11-16). The harness plays a fixed grid of one-camera cells, so it never rotates and never pre-warms; a re-run would repeat the numbers above. Pre-warm's cost is bounded by design: one extra stream per rotating cell on screen, for 2 s (`PREWARM_LEAD_MS`) of each rotation interval, and none for a filled cell, the cells under it, or a grid drawn at zero size (SPEC CELL-2, "Pre-warm"). At a 10 s interval that is 20 % more stream-time for each rotating cell, and 40 % at the 5 s minimum.
 
+### iPad on OverWatch Server (v2.0.0), 2026-12-28
+
+One iPad, paired as View-only, playing a View of 9 cameras at `low` from the server in a container (OrbStack) on the Apple M5 Pro Mac above, with the home console. This is not a harness run: a script sampled the container about every 28 s, and the user watched the picture.
+
+| Window | Streams from the console | CPU % of one core (mean / max) | Container memory MiB (mean / max) | Sent |
+|---|---|---|---|---|
+| 21:03:03 to 21:15:43 (28 samples) | 9 in every sample | 6.5 / 9.2 | 155 / 173 | about 2.1 Mbit/s |
+
+- **Picture:** no freeze reported by the user.
+- **Length:** planned as 15 minutes. From 21:16 more streams were opened, some at `medium` and `high`, so only the first 12 min 40 s count as 9 cells at `low`. **The 2-hour run in the release check has not been done** (put off by the user, 2026-12-28).
+- **Memory:** no steady rise, but the window is too short to rule out a slow leak.
+- **Event connection:** both Protect feeds dropped and came back during the run, as they do about every 10 minutes (SPEC §5.1). The number of streams did not change.
+- **Also passed on the iPad (checked by the user):** one `high` stream in fill with sound; video back by itself after 10 minutes locked; video stops at once when the iPad is unpaired, and Pair again works.
+
 ## Method
 
 ### What runs

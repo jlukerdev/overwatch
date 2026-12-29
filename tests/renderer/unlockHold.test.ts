@@ -6,6 +6,7 @@
 // pointer and every press while requesting are ignored; a result ends the request and goes back
 // to idle whatever it was (the green look is the door's pushed state since P5.5, not a phase here)
 // — never a second request; and the toast copy.
+import { ipcFail, ipcOk, type IpcErrorKind } from '@shared/ipc'
 import { describe, expect, it } from 'vitest'
 import {
   HOLD_MS,
@@ -14,6 +15,7 @@ import {
   unlockFailureMessage,
   unlockResultEvent,
   unlockSuccessMessage,
+  unlockToast,
   unlockUnknownMessage,
   type UnlockHoldEvent,
   type UnlockHoldState,
@@ -205,5 +207,30 @@ describe('unknown-outcome toast copy', () => {
     expect(unlockUnknownMessage('Front Door')).toBe(
       'No answer from Access. The door for Front Door may have unlocked — check before trying again.',
     )
+  })
+})
+
+describe('unlockToast', () => {
+  const failed = (kind: IpcErrorKind) => unlockToast(ipcFail(kind, 'Reason.'), 'Porch')
+
+  it('warns when the server was lost, naming the camera of the cell (DEV-5)', () => {
+    expect(failed('outcome-unknown')).toEqual({
+      tone: 'warning',
+      message:
+        'No answer from OverWatch. The door for Porch may have unlocked — check before trying again.',
+    })
+  })
+
+  it('tells the other outcomes apart', () => {
+    const value = { doorId: 'd', cameraName: 'Front Door', reason: null }
+    expect(unlockToast(ipcOk({ ...value, outcome: 'unlocked' }), 'Porch').tone).toBe('success')
+    expect(unlockToast(ipcOk({ ...value, outcome: 'unknown' }), 'Porch')).toEqual({
+      tone: 'warning',
+      message: unlockUnknownMessage('Front Door'),
+    })
+    expect(failed('network')).toEqual({
+      tone: 'error',
+      message: "Couldn't unlock the door for Porch. Reason.",
+    })
   })
 })

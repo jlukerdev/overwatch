@@ -1,5 +1,5 @@
 // P3.1 (VIEW-6, CON-3): the three writers of config.json racing each other — the View handlers
-// (`setViews`), the connection manager's console change (`applyConsoleChange`) and the pin store's
+// (`changeViews`), the connection manager's console change (`applyConsoleChange`) and the pin store's
 // writer (`createPinPersistence`). Each used to build a whole config from `services.current` before
 // its await and write that, so whichever landed second carried the first one's fields back to their
 // old values. They now all go through `ConfigStore.update` and change only their own fields.
@@ -13,13 +13,13 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ConfigSchema, CONFIG_SCHEMA_VERSION, type Config } from '../../src/main/config/schema'
-import { createConfigStore, type ConfigStore } from '../../src/main/config/store'
-import { createConnectionManager, type ConnectionServices } from '../../src/main/connection'
-import { protectEndpoint } from '../../src/main/console/endpoints'
-import { createIpcRouter, type IpcHandlerServices } from '../../src/main/ipc/handlers'
-import { createRateLimiter } from '../../src/main/net/rateLimiter'
-import { createConfigPinStore, createPinPersistence } from '../../src/main/tls/configPinStore'
+import { ConfigSchema, CONFIG_SCHEMA_VERSION, type Config } from '../../src/core/config/schema'
+import { createConfigStore, type ConfigStore } from '../../src/core/config/store'
+import { createConnectionManager, type ConnectionServices } from '../../src/core/connection'
+import { protectEndpoint } from '../../src/core/console/endpoints'
+import { createIpcRouter, type IpcHandlerServices } from '../../src/core/ipc/handlers'
+import { createRateLimiter } from '../../src/core/net/rateLimiter'
+import { createConfigPinStore, createPinPersistence } from '../../src/core/tls/configPinStore'
 
 const FP =
   '7B:12:B7:0C:1A:2B:3C:4D:5E:6F:70:81:92:A3:B4:C5:D6:E7:F8:09:1A:2B:3C:4D:5E:6F:70:81:92:A3:B4:C5'
@@ -148,12 +148,14 @@ async function setup() {
     services,
     gated,
     errors,
-    setViews(): Promise<IpcResult<AppState>> {
-      const handler = router.get(IPC.setViews.channel)
-      if (handler === undefined) throw new Error('no setViews handler')
-      return handler({ views: [VIEW], lastViewId: 'v1', mode: 'protect' }) as Promise<
-        IpcResult<AppState>
-      >
+    addView(): Promise<IpcResult<AppState>> {
+      const handler = router.get(IPC.changeViews.channel)
+      if (handler === undefined) throw new Error('no changeViews handler')
+      return handler({
+        mode: 'protect',
+        change: { kind: 'add', scope: 'global', view: VIEW, after: null },
+        lastViewId: 'v1',
+      }) as Promise<IpcResult<AppState>>
     },
     setHost(host: string): Promise<void> {
       return manager.applyConsoleChange({ ...services.current.console, host })
@@ -176,7 +178,7 @@ describe('a views save racing a console save', () => {
     const h = await setup()
     const consoleChange = h.setHost('udm.local')
     await h.gated.held(1)
-    const views = h.setViews()
+    const views = h.addView()
     await h.gated.held(2)
     h.gated.release(...order)
     await consoleChange
@@ -194,7 +196,7 @@ describe('a views save racing a console save', () => {
     { lands: 'views first', order: [0, 1] },
   ])('keeps both when the views save starts first ($lands)', async ({ order }) => {
     const h = await setup()
-    const views = h.setViews()
+    const views = h.addView()
     await h.gated.held(1)
     const consoleChange = h.setHost('udm.local')
     await h.gated.held(2)
@@ -219,13 +221,13 @@ describe('a pin save racing a views save', () => {
     const h = await setup()
     let views: Promise<IpcResult<AppState>>
     if (starts === 'views') {
-      views = h.setViews()
+      views = h.addView()
       await h.gated.held(1)
       h.acceptPin()
     } else {
       h.acceptPin()
       await h.gated.held(1)
-      views = h.setViews()
+      views = h.addView()
     }
     await h.gated.held(2)
     h.gated.release(...order)

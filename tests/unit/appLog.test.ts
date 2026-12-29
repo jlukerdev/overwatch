@@ -1,4 +1,4 @@
-// P6.3 (NFR-9): the rotating app log, src/main/logger.ts — line format, rotation, size tracking,
+// P6.3 (NFR-9): the rotating app log, src/core/logger.ts — line format, rotation, size tracking,
 // failures that never throw, live-secret redaction and the console tee. Every value is made up.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import * as nodeFs from 'node:fs'
@@ -13,7 +13,7 @@ import {
   teeConsole,
   type AppLogFs,
   type ConsoleLike,
-} from '../../src/main/logger'
+} from '../../src/core/logger'
 
 const FIXED = new Date('2026-11-19T08:30:00.000Z')
 const now = (): Date => FIXED

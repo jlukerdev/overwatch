@@ -24,17 +24,21 @@
 ┌───────────────────────── Electron app ─────────────────────────┐
 │                                                                │
 │  MAIN (Node)                                                   │
-│   ├─ protect/   Integration API REST client + WS subscribers   │
-│   ├─ access/    Access API client, notifications WS, door state│
-│   ├─ streams/   go2rtc lifecycle, stream registry (both modes) │
-│   ├─ config/    JSON store (zod, migrations), per-mode Views   │
-│   ├─ secrets/   safeStorage wrapper (keys, token, RTSP URLs)   │
-│   ├─ tls/       TOFU cert pinning (undici Agent)               │
-│   ├─ appMode.ts mode gate: no UniFi call in RTSP mode          │
-│   ├─ connection.ts  inventory, device feed, status (CON-5)     │
-│   ├─ power.ts   display-sleep blocker, wake/network recovery   │
-│   ├─ logger.ts  rotating app log (redacted)                    │
-│   └─ ipc/       typed handlers (contract in src/shared)        │
+│   ├─ src/main  the Electron host: window, menus, safeStorage,  │
+│   │            header injection, powerMonitor, ipcMain binding │
+│   └─ src/core  the backend, no Electron                        │
+│       ├─ core.ts     assembles it from the host's ports        │
+│       ├─ protect/    Integration API REST client + WS feeds    │
+│       ├─ access/     Access API client, notifications WS, doors│
+│       ├─ streams/    go2rtc lifecycle, stream registry         │
+│       ├─ config/     JSON store (zod), per-mode Views          │
+│       ├─ secrets/    encrypted store (keys, token, RTSP URLs)  │
+│       ├─ tls/        TOFU cert pinning (undici Agent)          │
+│       ├─ appMode.ts  mode gate: no UniFi call in RTSP mode     │
+│       ├─ connection.ts  inventory, device feed, status (CON-5) │
+│       ├─ power.ts    sleep blocker, wake/network recovery      │
+│       ├─ logger.ts   rotating app log (redacted)               │
+│       └─ ipc/        typed handlers (contract in src/shared)   │
 │            ▲  contextBridge (typed, validated)                 │
 │  PRELOAD ──┘                                                   │
 │            ▼                                                   │
@@ -59,15 +63,32 @@
            API, :12445)
 ```
 
+### The backend and its host
+"Main" in this document is the whole main process, which has two parts:
+
+- **`src/core` is the backend and has no Electron.** It may not import `electron`, `src/main`, `src/preload` or `src/renderer`, not even a type (lint-enforced, `eslint.config.mjs`). `createCore(ports)` in `src/core/core.ts` assembles it. Creating it does nothing; `start()` loads the config and secrets and builds the connection manager and the streaming half, `recover()` serves rule 6, and `shutdown()` awaits nothing. A failed service start is logged and never fatal, so Settings stays reachable.
+- **A host supplies the ports** (`CorePorts`): the data and logs folders, the encryption for `secrets.bin`, the event sink to the renderer, go2rtc's path, a callback when go2rtc's port and credential change, and whether the default View is saved at launch (not in a perf run). The host also creates the app log and the power handling, and binds the IPC router.
+- **`src/main` is the host**, the desktop app: window, menus, `safeStorage` and the Linux keystore, go2rtc's header injection, `powerMonitor`, the perf harness and `ipcMain`.
+
+- **`src/server` is the other host**, OverWatch Server (SPEC SRV, DEV): Node in a container (`Dockerfile`, `docker/`). `app.ts` puts it together. A request passes, in this order: the host and origin check (`hosts.ts`), the session (`devices.ts`), the channel's role (`policy.ts`, a table every IPC channel must be in or it does not compile), then the same IPC router the desktop uses (`calls.ts`). There is **one** router for all devices, because it is what makes mode switches and stream saves wait for each other.
+  - `src/web` is the browser's side: it pairs, then installs `window.viewProtect` (the shared `createBridge`, `src/shared/bridge.ts`, which the preload uses too) and `window.viewProtectServer`, and only then loads the renderer. The renderer tells the hosts apart by `window.viewProtectServer`, in `state/access.ts` alone.
+  - The browser contract is `src/shared/server.ts`. `streamProxy.ts` stands between browsers and go2rtc; `connections.ts` ends a removed device's sockets. A door call names the page's events connection (`events.ts` hands out the id, `hello`), which must be live; a door change also carries an id that counts once (`calls.ts`).
+
+```
+ browser ── HTTPS :8443 ──▶ src/server ──▶ src/core ──▶ UDM SE / RTSP cameras
+   │  POST /api/call, WS /api/events          │
+   └─ WS /stream/<name> ──▶ stream proxy ──▶ go2rtc (127.0.0.1)
+```
+
 ### Key rules
-1. **Secrets never reach the renderer.** The renderer asks main for things like "stream for camera X, quality low". Main hands back a *loopback go2rtc stream name and URL*, never the RTSPS URL, a user-entered RTSP stream address or a key. Of a stream address it learns only which qualities have one, as booleans (`secretsStored.rtspUrls`, RTSP-2).
+1. **Secrets never reach the renderer.** The renderer asks main for things like "stream for camera X, quality low". Main hands back a *loopback go2rtc stream name and URL* (OverWatch Server: the path of its own video proxy), never the RTSPS URL, a user-entered RTSP stream address or a key. Of a stream address it learns only which qualities have one, as booleans (`secretsStored.rtspUrls`, RTSP-2).
 2. **go2rtc binds to `127.0.0.1` on a random free port**, with a per-launch API username and password. Main writes its config into `userData` at launch and deletes it once go2rtc answers (SPEC §5.3).
 3. **Stream naming:** `<cameraId>_<quality>` for `high`, `medium`, `low` (and `package`, Protect only). In RTSP mode the id is the stream's (`rtsp-<uuid>`), so the name is `<streamId>_<quality>`, and the quality in it is the one actually served after RTSP-3's fallback, not the one asked for. Main registers a go2rtc stream (`PUT /api/streams`) **the first time a quality is requested** (QUAL-8): in Protect mode it creates the Protect RTSPS URL first if it is missing; in RTSP mode it reads the address from its own secrets. go2rtc only opens the upstream while a consumer is attached, so registered-but-unused qualities cost nothing.
 4. **Protect events.** Main holds the Protect `/subscribe/events` and `/subscribe/devices` sockets, opened together by `connect()` (called by the user, or once at launch by `connectOnLaunch()` when SPEC CON-4 allows it) and closed together on a credential or console change and on shutdown. There is no user Disconnect. Main pushes trimmed, typed payloads to the renderer: `cameraEvent` (each `motion`, `smartDetect*` or `ring` message, repeats included; the cell scheduler is idempotent on `(id, end)`), `cameraState` (a camera's `state` from the devices feed), `cameras` (the re-read inventory), `connection` (CON-5 status) and `streamRuntime` (go2rtc up/down).
    - Only the devices feed drives the Protect connection status. The events feed's errors and reconnects are logged and never change the badge. A repeated `connect()` reopens an events feed that stopped by itself (for example on a rejected key), even if that connect's inventory re-read fails. When the devices feed stops by itself, the events feed is stopped with it, so the next `connect()` opens both fresh.
    - The inventory is **not** rebuilt from the devices feed. `GET /v1/cameras` stays the authority and is re-read after every connect, reconnect and add/remove, because the feed sends no initial state and its message shapes are unverified (SPEC R11). The feed is used for one thing: a camera's `state`.
    - Every IPC call answers `{ ok, value | error }` rather than throwing, and every mutating call answers with the whole app state (SPEC §6.1).
-5. **Door state (DOOR-6)** is the one Access feed. `access/doorStateMonitor.ts` (pure, clock and I/O injected) reads `GET /doors` on a timer and at once on a hint: any frame of the Access notifications WebSocket (`access/notifications.ts`, a self-healing subscription on the Access pin and Bearer token), the socket reopening, or the app's own unlock, door action or emergency change answering. The socket is never the source of truth: the API has no relock event. There is one read loop and one socket, with two independent reasons to run them: the Live screen watching a View with a linked door (`vp:doors/watch`; the linked doors' states go out as `doorStates`), and the Doors screen being open (`vp:doors/screen`; every door the console lists is tracked, and one whole `doorsScreen` state goes out). The connection manager runs the monitor only while Access is on, a token is stored and at least one of the two wants it, and restarts it when the console block, the token, a certificate or the links change. The read intervals come from the saved `accessPolling` settings (DOOR-9), read at every scheduling decision and re-armed on a save.
+5. **Door state (DOOR-6)** is the one Access feed. `access/doorStateMonitor.ts` (pure, clock and I/O injected) reads `GET /doors` on a timer and at once on a hint: any frame of the Access notifications WebSocket (`access/notifications.ts`, a self-healing subscription on the Access pin and Bearer token), the socket reopening, or the app's own unlock, door action or emergency change answering. The socket is never the source of truth: the API has no relock event. There is one read loop and one socket, with two independent reasons to run them: the Live screen watching a View with a linked door (`vp:doors/watch`; the linked doors' states go out as `doorStates`), and the Doors screen being open (`vp:doors/screen`; every door the console lists is tracked, and one whole `doorsScreen` state goes out). Each reason is a set of watchers: the desktop window is one, and on OverWatch Server every open page is, named by its events connection and dropped with it (SPEC DEV-5). The connection manager runs the monitor only while Access is on, a token is stored and at least one watcher wants it, and restarts it when the console block, the token, a certificate or the links change. The read intervals come from the saved `accessPolling` settings (DOOR-9), read at every scheduling decision and re-armed on a save.
    - **Details (DOOR-7/8).** `access/doorDetailsMonitor.ts` (pure) reads what `GET /doors` does not carry — each door's lock rule and the emergency status — only while the Doors screen is open and a door read has worked. A round is one request after the other, never in parallel and never two rounds at once, because it costs a request per door against an undocumented rate limit (SPEC §5.2). Only the timed rounds, a changed list, a recovery and an emergency change read everything; a door action or a relay change reads only the doors it touched plus the emergency status (`DoorDetailsScope`, merged when coalesced). Its failures mean "unknown" and never reach the Access status.
    - **The last-read door list is what a door id is checked against.** A cell's unlock names a camera and main resolves the door from the saved links. A Doors screen action names a door id, so main acts only on an id in the list the monitor itself last read from the current endpoint while that screen is open (`knownDoor`). The list is dropped on a stop, on a halt, when the screen closes and when the token or a certificate changes (DOOR-4); a read already in flight at that moment cannot bring it back.
    - **Reading never writes; writes are never automatic.** Both monitors only send GETs. The three door-changing PUTs (`…/unlock`, `…/lock_rule`, `/doors/settings/emergency`) are sent by the connection manager alone (`unlockDoor`, `doorAction`, `setDoorEmergency`): one PUT per action the user confirmed, never retried, never from a timer or an event, each attempt a line in `unlock.log` (DOOR-3/4/5).
@@ -95,8 +116,8 @@
 - `<userData>/config.json`: the app `mode`, Protect mode's Views, door links, the Access polling intervals, UI prefs, and the `rtsp` block (stream ids and names, RTSP mode's Views and last View; never an address). Schema in SPEC §6
 - `<userData>/secrets.bin`: safeStorage-encrypted `{ protectApiKey, accessToken, rtspUrls }`, where `rtspUrls` is `{ "<streamId>": { high?, medium?, low? } }`
 - `<userData>/window-state.json`: the main window's last normal bounds and whether it was maximized or full screen (WIN-1)
-- `<userData>/logs/app.log`: every main-process console line, the startup line, crashes and the renderer's warnings/errors, as `<time> <LEVEL> <message>`; rotated before 5 MiB to `app.log.1`…`.3`; written by `src/main/logger.ts`, every line passed through the redactor `src/main/log/redact.ts` first (NFR-9). Help → Show Log Files opens the folder
-- `<userData>/logs/unlock.log`: JSON Lines, one line per unlock, Doors screen door action and emergency change; rotated to `unlock.log.1` above 1 MiB; `src/main/access/unlockLog.ts` (DOOR-5)
+- `<userData>/logs/app.log`: every main-process console line, the startup line, crashes and the renderer's warnings/errors, as `<time> <LEVEL> <message>`; rotated before 5 MiB to `app.log.1`…`.3`; written by `src/core/logger.ts`, every line passed through the redactor `src/core/log/redact.ts` first (NFR-9). Help → Show Log Files opens the folder
+- `<userData>/logs/unlock.log`: JSON Lines, one line per unlock, Doors screen door action and emergency change; rotated to `unlock.log.1` above 1 MiB; `src/core/access/unlockLog.ts` (DOOR-5)
 - `<userData>/go2rtc.yaml`: generated on every launch and deleted once go2rtc answers, since it can hold stream sources. Never hand-edited
 
 ## 5. Updating

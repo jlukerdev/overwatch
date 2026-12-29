@@ -35,7 +35,7 @@ import {
   type SetAccessPollingInput,
   type SetDoorLinksInput,
   type SetStreamsInput,
-  type SetViewsInput,
+  type ChangeViewsInput,
   type Settings,
   type SnapshotInput,
   type SnapshotResult,
@@ -44,6 +44,7 @@ import {
   type UnlockResult,
 } from '@shared/ipc'
 import type { AppMode } from '@shared/models'
+import { shareEqual } from './shareEqual'
 
 /** Whether the first `getState()` has landed. The UI shows a spinner, the error, or itself. */
 export type LoadPhase = 'loading' | 'ready' | 'failed'
@@ -62,6 +63,10 @@ export interface AppStoreState {
   secretsStored: SecretsStored
   connection: ConnectionStatus | null
   cameras: Camera[]
+  /** OverWatch Server only: what a save of `settings`' Views or door links is based on. */
+  revisions: AppState['revisions']
+  /** OverWatch Server only (DEV-3): which of `settings.views` are this device's own. */
+  personalViewIds: AppState['personalViewIds']
   /**
    * DOOR-6: the lock state of the linked doors main currently knows, by Access door id. A linked
    * door that is missing is **unknown** and is drawn neutral (features/door/doorState.ts). Always
@@ -84,6 +89,12 @@ export interface AppStoreState {
 
   /** Load (or reload) everything. Safe to call again; the UI calls it once on mount. */
   load: () => Promise<void>
+  /**
+   * Reads the state again because another device may have changed it (OverWatch Server), keeping every
+   * object that did not change. Calls made during a read share one more read after it. A failure
+   * changes nothing: the next event or reconnect asks again.
+   */
+  refresh: () => Promise<void>
   /**
    * Subscribes to main's pushes (status, inventory, camera state, door states, the Doors screen's
    * state, the window's full-screen state). Returns the unsubscribe, so the
@@ -112,7 +123,7 @@ export interface AppStoreState {
    * VIEW-3/6: persist a new View list and active View. Called by the View store (viewsStore.ts),
    * which computes the list; this only sends it and folds the answer, like every other mutation.
    */
-  setViews: (input: SetViewsInput) => Promise<IpcResult<AppState>>
+  changeViews: (input: ChangeViewsInput) => Promise<IpcResult<AppState>>
   /**
    * VIEW-4/6: switch the active View. `mode` is the app mode of the list `viewId` was picked from
    * (MODE-4), refused by main once it is no longer the stored mode.
@@ -209,6 +220,11 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
    */
   let pushes = 0
 
+  /** How many whole `AppState`s have been folded in, so an answer that one overtook is noticed. */
+  let answers = 0
+  let refreshing: Promise<void> | null = null
+  let refreshAgain = false
+
   // DOOR-6 (`watchDoors`). `doorWatching` is what the Live screen last asked for; `doorWatchCalls`
   // numbers the calls, so only the latest one's answer counts; `doorPushes` counts the pushes
   // applied, so an answer that a push overtook (the push is newer) does not undo it.
@@ -221,10 +237,59 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
   let doorsScreenCalls = 0
   let doorsScreenPushes = 0
 
-  /** Folds a mutating call's `AppState` into the store and passes the result through unchanged. */
-  const fold = (result: IpcResult<AppState>): IpcResult<AppState> => {
-    if (result.ok) set(fromAppState(result.value))
+  /**
+   * Folds a mutating call's `AppState` into the store and passes the result on, with the View this
+   * page shows (`keepShownView`). `asked` is the View the call itself moved to, if it did.
+   */
+  const fold = (result: IpcResult<AppState>, asked?: string | null): IpcResult<AppState> => {
+    if (!result.ok) return result
+    answers += 1
+    const value = keepShownView(get().settings, result.value, asked)
+    set(fromAppState(value))
+    return { ok: true, value }
+  }
+
+  /**
+   * A mutating call. On a server other devices write too and answers can overtake each other, so the
+   * state is read again when another answer landed during the call, and when the call was refused:
+   * the likely reason is a change this page has not seen. `revisions` is what tells a server.
+   */
+  const mutate = async (
+    call: () => Promise<IpcResult<AppState>>,
+    asked?: string | null,
+  ): Promise<IpcResult<AppState>> => {
+    const before = answers
+    const result = fold(await call(), asked)
+    const settled = result.ok && answers === before + 1
+    if (!settled && get().revisions !== undefined) void get().refresh()
     return result
+  }
+
+  const readAgain = async (): Promise<void> => {
+    do {
+      refreshAgain = false
+      const pushesBefore = pushes
+      const answersBefore = answers
+      const result = await bridge().getState()
+      if (!result.ok) continue
+      // Which of the two is newer cannot be told, so ask once more.
+      if (answers !== answersBefore) {
+        refreshAgain = true
+        continue
+      }
+      answers += 1
+      const current = get()
+      const value = keepShownView(current.settings, result.value)
+      const { connection, cameras, ...rest } = fromAppState(value)
+      const next = pushes === pushesBefore ? { connection, cameras, ...rest } : rest
+      const old = Object.fromEntries(
+        Object.keys(next).map((key) => [key, current[key as keyof AppStoreState]]),
+      )
+      set({
+        ...shareEqual(old, next),
+        ...(current.phase === 'failed' ? { phase: 'ready' as const, loadError: null } : {}),
+      })
+    } while (refreshAgain)
   }
 
   return {
@@ -237,17 +302,27 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
     secretsStored: NO_SECRETS,
     connection: null,
     cameras: [],
+    revisions: undefined,
+    personalViewIds: undefined,
     doorStates: NO_DOOR_STATES,
     doorsScreen: NO_DOORS_SCREEN,
     fullScreen: false,
 
     load: async () => {
       const before = pushes
+      const answersBefore = answers
       const result = await bridge().getState()
       if (!result.ok) {
         set({ phase: 'failed', loadError: result.error })
         return
       }
+      if (answers !== answersBefore) {
+        // A refresh or a save answered meanwhile, and `refresh` settles which is newer.
+        set({ phase: 'ready', loadError: null })
+        void get().refresh()
+        return
+      }
+      answers += 1
       const snapshot = fromAppState(result.value)
       if (pushes !== before) {
         // Keep what the pushes own — the status and the inventory — and take the rest.
@@ -259,10 +334,20 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
           keystoreAvailable: snapshot.keystoreAvailable,
           keystorePlainText: snapshot.keystorePlainText,
           secretsStored: snapshot.secretsStored,
+          revisions: snapshot.revisions,
+          personalViewIds: snapshot.personalViewIds,
         })
         return
       }
       set({ phase: 'ready', loadError: null, ...snapshot })
+    },
+
+    refresh: () => {
+      refreshAgain = true
+      refreshing ??= readAgain().finally(() => {
+        refreshing = null
+      })
+      return refreshing
     },
 
     subscribe: () => {
@@ -300,7 +385,11 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
       const offWindowState = bridge().onWindowState(({ fullScreen }) => {
         set({ fullScreen })
       })
+      const offStateChanged = bridge().onStateChanged(() => {
+        void get().refresh()
+      })
       return () => {
+        offStateChanged()
         offConnection()
         offCameras()
         offCameraState()
@@ -310,13 +399,13 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
       }
     },
 
-    setConsole: async (input) => fold(await bridge().setConsole(input)),
-    setSecret: async (input) => fold(await bridge().setSecret(input)),
-    clearSecret: async (input) => fold(await bridge().clearSecret(input)),
+    setConsole: (input) => mutate(() => bridge().setConsole(input)),
+    setSecret: (input) => mutate(() => bridge().setSecret(input)),
+    clearSecret: (input) => mutate(() => bridge().clearSecret(input)),
     checkCertificate: async (endpoint) => bridge().checkCertificate({ endpoint }),
-    acceptCertificate: async (input) => fold(await bridge().acceptCertificate(input)),
-    repinCertificate: async (input) => fold(await bridge().repinCertificate(input)),
-    connect: async () => fold(await bridge().connect()),
+    acceptCertificate: (input) => mutate(() => bridge().acceptCertificate(input)),
+    repinCertificate: (input) => mutate(() => bridge().repinCertificate(input)),
+    connect: () => mutate(() => bridge().connect()),
 
     testConnection: async () => {
       const result = await bridge().testConnection()
@@ -333,14 +422,15 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
 
     snapshot: async (input) => bridge().snapshot(input),
     cameraStreamQualities: async (cameraId) => bridge().cameraStreamQualities({ cameraId }),
-    setStreams: async (input) => fold(await bridge().setStreams(input)),
-    setViews: async (input) => fold(await bridge().setViews(input)),
-    setLastView: async (viewId, mode) => fold(await bridge().setLastView({ viewId, mode })),
-    setDefaultView: async (defaultViewId, mode) =>
-      fold(await bridge().setDefaultView({ defaultViewId, mode })),
-    setLaunchFullScreen: async (launchFullScreen) =>
-      fold(await bridge().setLaunchFullScreen({ launchFullScreen })),
-    setDoorLinks: async (input) => fold(await bridge().setDoorLinks(input)),
+    setStreams: (input) => mutate(() => bridge().setStreams(input)),
+    changeViews: (input) => mutate(() => bridge().changeViews(input), input.lastViewId),
+    setLastView: (viewId, mode) => mutate(() => bridge().setLastView({ viewId, mode }), viewId),
+    setDefaultView: (defaultViewId, mode) =>
+      mutate(() => bridge().setDefaultView({ defaultViewId, mode })),
+    setLaunchFullScreen: (launchFullScreen) =>
+      mutate(() => bridge().setLaunchFullScreen({ launchFullScreen })),
+    setDoorLinks: (input) =>
+      mutate(() => bridge().setDoorLinks(based(input, get().revisions?.doorLinks))),
     unlockDoor: async (input) => bridge().unlockDoor(input),
 
     watchDoors: async (watching) => {
@@ -381,7 +471,15 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
       }
       // A later call owns the state now.
       if (call !== doorsScreenCalls) return result
-      if (!open || !result.ok) set({ doorsScreen: NO_DOORS_SCREEN })
+      if (!open) set({ doorsScreen: NO_DOORS_SCREEN })
+      else if (!result.ok) {
+        // `network`: a browser that cannot reach its server (DEV-5) says so. Anything else is main
+        // still starting, which is a wait.
+        const { error } = result
+        set({
+          doorsScreen: error.kind === 'network' ? { ...NO_DOORS_SCREEN, error } : NO_DOORS_SCREEN,
+        })
+      }
       // A push that landed while the call was out is newer than its answer.
       else if (doorsScreenPushes === pushesBefore) set({ doorsScreen: result.value })
       return result
@@ -390,13 +488,41 @@ export const useAppStore = create<AppStoreState>()((set, get) => {
     // DOOR-3/4: passed straight through. Nothing here repeats, queues or times either call.
     doorAction: async (input) => bridge().doorAction(input),
     setDoorEmergency: async (input) => bridge().setDoorEmergency(input),
-    setAccessPolling: async (input) => fold(await bridge().setAccessPolling(input)),
-    setMode: async (mode) => fold(await bridge().setMode({ mode })),
-    saveRtspStream: async (input) => fold(await bridge().saveRtspStream(input)),
-    deleteRtspStream: async (id) => fold(await bridge().deleteRtspStream({ id })),
+    setAccessPolling: (input) => mutate(() => bridge().setAccessPolling(input)),
+    setMode: (mode) => mutate(() => bridge().setMode({ mode })),
+    saveRtspStream: (input) => mutate(() => bridge().saveRtspStream(input)),
+    deleteRtspStream: (id) => mutate(() => bridge().deleteRtspStream({ id })),
     setFullScreen: async (fullScreen) => bridge().setFullScreen({ fullScreen }),
   }
 })
+
+/**
+ * `input` with the revision it was built from. Read here because every caller builds it from the
+ * store's own list in the same turn, so the two always belong together.
+ */
+function based<T extends object>(input: T, base: string | undefined): T & { base?: string } {
+  return base === undefined ? input : { ...input, base }
+}
+
+/**
+ * On an OverWatch Server, `next` with the View this page shows instead of the stored last one: that is
+ * the device's, so another tab of it may have moved it, and this wall must not jump. The page's own
+ * move (`asked`) wins. The stored one counts at the first load, after a mode switch, and once the
+ * shown View is gone. The desktop app has one window, so there `next` is always right as it is.
+ */
+export function keepShownView(
+  current: AppState['settings'] | null,
+  next: AppState,
+  asked?: string | null,
+): AppState {
+  if (next.personalViewIds === undefined || current?.mode !== next.settings.mode) return next
+  // What is shown for a missing or dangling id is the first View (VIEW-6).
+  const shown = (current.views.find((view) => view.id === current.lastViewId) ?? current.views[0])
+    ?.id
+  const lastViewId = asked === undefined ? shown : asked
+  if (!next.settings.views.some((view) => view.id === lastViewId)) return next
+  return { ...next, settings: { ...next.settings, lastViewId: lastViewId ?? null } }
+}
 
 /** The slice of the store that comes straight from main. Keeps `load` and `fold` in step. */
 function fromAppState(
@@ -410,6 +536,8 @@ function fromAppState(
   | 'secretsStored'
   | 'connection'
   | 'cameras'
+  | 'revisions'
+  | 'personalViewIds'
 > {
   return {
     version: state.version,
@@ -419,6 +547,8 @@ function fromAppState(
     secretsStored: state.secretsStored,
     connection: state.connection,
     cameras: state.cameras,
+    revisions: state.revisions,
+    personalViewIds: state.personalViewIds,
   }
 }
 

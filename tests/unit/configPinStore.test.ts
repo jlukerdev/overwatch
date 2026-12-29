@@ -4,9 +4,9 @@
 // without the user ever being asked.
 import { ConsoleConfigSchema, type ConsoleConfig } from '@shared/models'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { accessEndpoint, protectEndpoint } from '../../src/main/console/endpoints'
-import { createConfigPinStore } from '../../src/main/tls/configPinStore'
-import { createPinRegistry } from '../../src/main/tls/pinning'
+import { accessEndpoint, protectEndpoint } from '../../src/core/console/endpoints'
+import { createConfigPinStore } from '../../src/core/tls/configPinStore'
+import { createPinRegistry } from '../../src/core/tls/pinning'
 
 const FP_A =
   '7B:12:B7:0C:1A:2B:3C:4D:5E:6F:70:81:92:A3:B4:C5:D6:E7:F8:09:1A:2B:3C:4D:5E:6F:70:81:92:A3:B4:C5'

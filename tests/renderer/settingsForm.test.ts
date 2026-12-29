@@ -9,6 +9,7 @@ import { SettingsSchema, type Settings } from '@shared/models'
 import type { CertInfo, EndpointStatus, SecretsStored } from '@shared/ipc'
 import { describe, expect, it } from 'vitest'
 import {
+  consoleDraftAfter,
   consoleDraftFrom,
   consoleInputFrom,
   consoleSignature,
@@ -32,6 +33,35 @@ const draftWith = (overrides: Partial<ConsoleDraft> = {}): ConsoleDraft => ({
   protectApiKey: '',
   accessToken: '',
   ...overrides,
+})
+
+describe('consoleDraftAfter', () => {
+  const before = settingsWith()
+
+  it('keeps what is typed and follows the rest when another device saved', () => {
+    const draft = draftWith({ host: 'typed.local', protectApiKey: 'typed', accessToken: 'typed' })
+    const after = settingsWith({
+      host: '192.0.2.20',
+      accessEnabled: true,
+      accessBaseUrl: 'https://192.0.2.20:12445',
+    })
+    expect(consoleDraftAfter(draft, before, after)).toEqual({
+      host: 'typed.local',
+      accessEnabled: true,
+      accessBaseUrl: 'https://192.0.2.20:12445',
+      protectApiKey: 'typed',
+      accessToken: 'typed',
+    })
+    expect(consoleDraftAfter(draftWith({ accessEnabled: true }), before, after).host).toBe(
+      '192.0.2.20',
+    )
+  })
+
+  it('starts afresh once this form’s own save landed', () => {
+    const draft = draftWith({ host: ' 192.0.2.20 ' })
+    const after = settingsWith({ host: '192.0.2.20' })
+    expect(consoleDraftAfter(draft, before, after)).toEqual(consoleDraftFrom(after))
+  })
 })
 
 const NO_SECRETS: SecretsStored = { protectApiKey: false, accessToken: false, rtspUrls: {} }

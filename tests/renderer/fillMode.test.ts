@@ -25,8 +25,10 @@ import {
   canSaveFillQuality,
   effectiveFillQuality,
   FILL_FIT,
+  FILL_PRESS,
   fillClickStep,
   filledQuality,
+  offeredPicker,
   filledSlotKey,
   isFillExitKey,
   pickAfterFillSave,
@@ -252,6 +254,21 @@ describe('fillClickStep: leaving by double-click (FILL-1)', () => {
   })
 })
 
+describe('fillClickStep: double-tap (FILL-1, touch)', () => {
+  it('fills a grid cell and leaves a filled one', () => {
+    expect(fillClickStep(false, false, FILL_PRESS)).toEqual({ armed: false, action: 'fill' })
+    expect(fillClickStep(false, true, FILL_PRESS)).toEqual({ armed: false, action: 'unfill' })
+  })
+
+  it('never leaves the exit armed, whatever came before', () => {
+    expect(fillClickStep(true, true, FILL_PRESS).armed).toBe(false)
+  })
+
+  it('does nothing with a modifier held', () => {
+    expect(fillClickStep(false, false, { ...FILL_PRESS, metaKey: true }).action).toBeNull()
+  })
+})
+
 function esc(overrides: Partial<FillExitKey> = {}): FillExitKey {
   return {
     key: 'Escape',
@@ -363,5 +380,19 @@ describe('fill quality session pick (QUAL-5)', () => {
     ]) {
       expect(pickAfterFillSave(newer, pick)).toBe(newer)
     }
+  })
+})
+
+describe('offeredPicker (DEV-2/3)', () => {
+  it('changes nothing on a View this device may change', () => {
+    expect(offeredPicker(true, false, 'low', false)).toEqual({ inherited: 'low', canSave: false })
+    expect(offeredPicker(true, true, 'low', true)).toEqual({ inherited: 'low', canSave: true })
+  })
+
+  it('leaves only the fill picker, without Save, on one it may not', () => {
+    expect(offeredPicker(false, false, 'low', false).inherited).toBeNull()
+    expect(offeredPicker(false, true, 'low', true)).toEqual({ inherited: 'low', canSave: false })
+    // The package channel has no picker anywhere.
+    expect(offeredPicker(false, true, null, false).inherited).toBeNull()
   })
 })

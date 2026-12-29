@@ -8,12 +8,16 @@ import { describe, expect, it } from 'vitest'
 import { ViewSchema, type View } from '@shared/models'
 import { uniformCells } from '@shared/viewLayout'
 import {
+  cellAtPoint,
   layoutLossNote,
   mergeLossNote,
   nextViewName,
   parseCellIndex,
+  placeBlocked,
+  placeLossNote,
   resizeDropsCameras,
   startDraft,
+  swapChoices,
   syncDraft,
 } from '../../src/renderer/src/features/viewEditor/viewEditorHelpers'
 
@@ -49,12 +53,18 @@ describe('syncDraft', () => {
     expect(syncDraft(startDraft(before), after)).toEqual({ base: after, draft: after })
   })
 
-  it('keeps unsaved changes when the stored View changes under them', () => {
+  it('keeps unsaved changes, and what they were based on, when the stored View changes', () => {
+    const before = view()
+    const state = { base: before, draft: { ...before, name: 'Edited' } }
+    expect(syncDraft(state, { ...before, gap: 8 })).toBe(state)
+  })
+
+  it('takes over a new object that says the same, under unsaved changes', () => {
     const before = view()
     const draft = { ...before, name: 'Edited' }
-    const after = { ...before, gap: 8 }
-    const next = syncDraft({ base: before, draft }, after)
-    expect(next.base).toBe(after)
+    const again = structuredClone(before)
+    const next = syncDraft({ base: before, draft }, again)
+    expect(next.base).toBe(again)
     expect(next.draft).toBe(draft)
   })
 
@@ -105,5 +115,62 @@ describe('notes', () => {
     expect(layoutLossNote(0)).toBeNull()
     expect(layoutLossNote(1)).toContain('1 cell with cameras')
     expect(layoutLossNote(2)).toContain('2 cells with cameras')
+  })
+})
+
+describe('cellAtPoint', () => {
+  const rects = [
+    { x: 0, y: 0, width: 100, height: 50 },
+    { x: 110, y: 0, width: 100, height: 50 },
+  ]
+
+  it('finds the cell under a finger', () => {
+    expect(cellAtPoint(rects, 10, 10)).toBe(0)
+    expect(cellAtPoint(rects, 110, 49)).toBe(1)
+  })
+
+  it('finds none in a gap or outside the canvas', () => {
+    expect(cellAtPoint(rects, 105, 10)).toBeNull()
+    expect(cellAtPoint(rects, -1, 10)).toBeNull()
+    expect(cellAtPoint(rects, 10, 50)).toBeNull()
+  })
+})
+
+describe('placeBlocked', () => {
+  it('needs exactly one selected cell, and says so otherwise', () => {
+    expect(placeBlocked(1)).toBeNull()
+    expect(placeBlocked(0)).toContain('Tap a cell first')
+    expect(placeBlocked(3)).toContain('just one cell')
+  })
+})
+
+describe('swapChoices', () => {
+  const cells = uniformCells(2, 1)
+  const make = (first: string[], second: string[]): View =>
+    ViewSchema.parse({
+      id: 'v1',
+      name: 'Front',
+      cols: 2,
+      rows: 1,
+      cells: cells.map((cell, i) => ({ ...cell, cameraIds: i === 0 ? first : second })),
+    })
+
+  it('offers the other cells, also to an empty one that has something to gain', () => {
+    expect(swapChoices(make(['a'], []), 0, [])).toEqual([{ index: 1, label: 'Cell 2,1: empty' }])
+    expect(swapChoices(make([], ['a']), 0, []).map((choice) => choice.index)).toEqual([1])
+  })
+
+  it('offers nothing between two empty cells, or for no cell', () => {
+    expect(swapChoices(make([], []), 0, [])).toEqual([])
+    expect(swapChoices(make(['a'], []), -1, [])).toEqual([])
+  })
+})
+
+describe('placeLossNote', () => {
+  it('speaks up only when a list of cameras was replaced', () => {
+    expect(placeLossNote([], 'a')).toBeNull()
+    expect(placeLossNote(['b'], 'a')).toBeNull()
+    expect(placeLossNote(['a', 'b'], 'a')).toContain('1 other was removed')
+    expect(placeLossNote(['b', 'c', 'd'], 'a')).toContain('3 others were removed')
   })
 })

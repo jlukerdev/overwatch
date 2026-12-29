@@ -7,6 +7,7 @@
 // **nothing shaped like a secret can appear in `AppState`** (CON-2, NFR-9) — the one rule in this
 // file whose violation would be a security bug rather than a bug.
 import {
+  ChangeViewsInputSchema,
   AppStateSchema,
   CameraIdInputSchema,
   DOOR_ACTIONS,
@@ -40,7 +41,6 @@ import {
   SetLaunchFullScreenInputSchema,
   SetModeInputSchema,
   SetStreamsInputSchema,
-  SetViewsInputSchema,
   SnapshotInputSchema,
   SnapshotResultSchema,
   type AppState,
@@ -55,7 +55,7 @@ import { QUALITIES, STREAM_QUALITIES } from '@shared/quality'
 import { streamHandle } from '@shared/streams'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { SECRET_KEYS as MAIN_SECRET_KEYS } from '../../src/main/secrets/secrets'
+import { SECRET_KEYS as MAIN_SECRET_KEYS } from '../../src/core/secrets/secrets'
 
 /** A fully populated state, so the walker below sees every key the schema can produce. */
 function sampleState(): AppState {
@@ -118,7 +118,7 @@ describe('the secret-key list', () => {
   // src/shared may not import from src/main, so the two lists are written out twice. This is the
   // only thing holding them together: a key added to the keystore and not to the contract would be
   // unreachable from Settings, and the reverse would be an `invalid-request` at runtime.
-  it('matches the keystore keys in src/main/secrets', () => {
+  it('matches the keystore keys in src/core/secrets', () => {
     expect([...SECRET_KEYS].sort()).toEqual([...MAIN_SECRET_KEYS].sort())
   })
 })
@@ -260,62 +260,29 @@ describe('request schemas', () => {
     }
   })
 
-  it('validates every View in setViews, tiling included (P3.1, SPEC §6)', () => {
-    const view = (id: string, cells: unknown[]) => ({ id, name: id, cols: 2, rows: 1, cells })
-    const good = view('v1', [
+  it('validates the View of a change, tiling included (SPEC §6)', () => {
+    const view = (cells: unknown[]) => ({ id: 'v1', name: 'v1', cols: 2, rows: 1, cells })
+    const add = (cells: unknown[], extra: object = {}) =>
+      ChangeViewsInputSchema.safeParse({
+        mode: 'protect',
+        change: { kind: 'add', scope: 'global', view: view(cells), after: null },
+        ...extra,
+      })
+    const halves = [
       { col: 0, row: 0 },
       { col: 1, row: 0 },
-    ])
-    const parsed = SetViewsInputSchema.parse({ views: [good], lastViewId: 'v1', mode: 'protect' })
+    ]
     // Defaults are filled in here, so main stores exactly what the contract produced.
-    expect(parsed.views[0]).toMatchObject({ aspect: { w: 16, h: 9 }, gap: 0, fit: 'contain' })
-    expect(
-      SetViewsInputSchema.parse({ views: [], lastViewId: null, mode: 'protect' }).views,
-    ).toEqual([])
-
-    const holey = SetViewsInputSchema.safeParse({
-      views: [view('v1', [{ col: 0, row: 0 }])],
-      lastViewId: null,
-      mode: 'protect',
+    expect(add(halves).data?.change).toMatchObject({
+      view: { aspect: { w: 16, h: 9 }, gap: 0, fit: 'contain' },
     })
-    expect(holey.success).toBe(false)
-    const spanned = SetViewsInputSchema.safeParse({
-      views: [view('v1', [{ col: 0, row: 0, colSpan: 2 }])],
-      lastViewId: null,
-      mode: 'protect',
-    })
-    expect(spanned.success).toBe(true)
-  })
-
-  it('refuses duplicate View ids, and a lastViewId that names none of them', () => {
-    const view = (id: string) => ({ id, name: id, cols: 1, rows: 1, cells: [{ col: 0, row: 0 }] })
-    const dup = SetViewsInputSchema.safeParse({
-      views: [view('a'), view('b'), view('a')],
-      lastViewId: 'a',
-      mode: 'protect',
-    })
-    expect(dup.success).toBe(false)
-    if (!dup.success) {
-      expect(dup.error.issues).toHaveLength(1)
-      expect(dup.error.issues[0]?.path).toEqual(['views', 2, 'id'])
-      expect(dup.error.issues[0]?.message).toContain('views[0]')
-    }
-    const dangling = SetViewsInputSchema.safeParse({
-      views: [view('a')],
-      lastViewId: 'b',
-      mode: 'protect',
-    })
-    expect(dangling.success).toBe(false)
-    if (!dangling.success) expect(dangling.error.issues[0]?.path).toEqual(['lastViewId'])
-    expect(
-      SetViewsInputSchema.safeParse({ views: [view('a')], lastViewId: '', mode: 'protect' })
-        .success,
-    ).toBe(false)
+    expect(add([{ col: 0, row: 0 }]).success).toBe(false)
+    expect(add([{ col: 0, row: 0, colSpan: 2 }]).success).toBe(true)
+    expect(add(halves, { lastViewId: null }).success).toBe(true)
+    expect(add(halves, { lastViewId: '' }).success).toBe(false)
     // MODE-4: the mode whose list was edited is required, and must be one of the two.
-    expect(SetViewsInputSchema.safeParse({ views: [], lastViewId: null }).success).toBe(false)
-    expect(
-      SetViewsInputSchema.safeParse({ views: [], lastViewId: null, mode: 'nvr' }).success,
-    ).toBe(false)
+    expect(add(halves, { mode: undefined }).success).toBe(false)
+    expect(add(halves, { mode: 'nvr' }).success).toBe(false)
   })
 
   it('takes a View id or null for setLastView', () => {

@@ -15,15 +15,24 @@
  * `.choiceCards` in styles.css), the keystore warning when there is no keystore, the Console
  * group's controls straight on the screen (no card around them, user feedback 2026-11-19) or, in
  * RTSP mode, the Streams line, and the app version at the foot. It scrolls with `.app__body`, as
- * the other screens do; there is no section sidebar.
+ * the other screens do; there is no section sidebar. For an Editor on an OverWatch Server all but
+ * the version sits in the first of three tab panels (the shared `.tabs`), each spaced as the column.
  */
-.settings {
+.settings,
+.settings__panel {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+}
+
+.settings {
   width: 100%;
   max-width: 64rem;
   padding: var(--screen-pad-top) var(--screen-pad-x) var(--screen-pad-bottom);
+}
+
+.settings__panel[hidden] {
+  display: none;
 }
 
 .settings--loading {
@@ -31,7 +40,8 @@
 }
 
 /* Room inside a group: the shared card's 1rem is tight for a form this long. */
-.settings > .card {
+.settings > .card,
+.settings__panel > .card {
   padding: 1.25rem;
 }
 
@@ -225,4 +235,99 @@
 
 .settings__keystore .card__title {
   color: var(--error);
+}
+
+/* --- Devices (DEV-1/2, ./DevicesCard): only on an OverWatch Server ----------------------------- */
+
+.devices__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.devices__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.devices__item:last-child {
+  padding-bottom: 0;
+}
+
+.devices__text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.devices__name {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.devices__actions {
+  flex-wrap: wrap;
+}
+
+/* The unfolded actions, on a line of their own under the device. */
+.devices__more {
+  flex-basis: 100%;
+}
+
+.devices__more[hidden] {
+  display: none;
+}
+
+.devices__chevron {
+  transition: transform 120ms ease;
+}
+
+[aria-expanded='true'] > .devices__chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .devices__chevron {
+    transition: none;
+  }
+}
+
+.devices__rename {
+  flex: 1;
+}
+
+/* Pairing: the role choice, then the code. */
+.devices__pair {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin: 0.25rem 0 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+}
+
+.devices__pair .choiceCards {
+  width: 100%;
+}
+
+.devices__line {
+  margin: 0;
+}
+
+/* Read across a room and typed on another device. */
+.devices__code {
+  margin: 0;
+  font-size: var(--font-xl);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  word-break: normal;
 }

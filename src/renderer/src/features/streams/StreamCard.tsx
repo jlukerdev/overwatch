@@ -13,6 +13,7 @@ export function StreamCard({
   id,
   name,
   stored,
+  editable,
   onEdit,
   onDelete,
 }: {
@@ -20,6 +21,8 @@ export function StreamCard({
   name: string
   /** Which qualities have an address; `undefined` when none do. */
   stored: RtspQualitiesStored | undefined
+  /** Edit and Delete are offered (DEV-2). */
+  editable: boolean
   onEdit: () => void
   onDelete: () => void
 }): JSX.Element {
@@ -48,26 +51,28 @@ export function StreamCard({
             </li>
           ))}
         </ul>
-        <div className="streamCard__actions row">
-          <button
-            type="button"
-            className="button button--sm"
-            aria-label={`Edit ${name}`}
-            onClick={onEdit}
-          >
-            <PencilIcon />
-            Edit
-          </button>
-          <button
-            type="button"
-            className="button button--sm button--danger"
-            aria-label={`Delete ${name}`}
-            onClick={onDelete}
-          >
-            <TrashIcon />
-            Delete
-          </button>
-        </div>
+        {editable ? (
+          <div className="streamCard__actions row">
+            <button
+              type="button"
+              className="button button--sm"
+              aria-label={`Edit ${name}`}
+              onClick={onEdit}
+            >
+              <PencilIcon />
+              Edit
+            </button>
+            <button
+              type="button"
+              className="button button--sm button--danger"
+              aria-label={`Delete ${name}`}
+              onClick={onDelete}
+            >
+              <TrashIcon />
+              Delete
+            </button>
+          </div>
+        ) : null}
       </div>
     </li>
   )

@@ -1,4 +1,4 @@
-// P5.6: the connection manager's Doors screen half (src/main/connection.ts) — `watchDoorsScreen`,
+// P5.6: the connection manager's Doors screen half (src/core/connection.ts) — `watchDoorsScreen`,
 // `doorAction`, `setDoorEmergency`, `accessPollingChanged` and what clears the door list.
 //
 // `doorAction` and `setDoorEmergency` change physical doors, so the tests are written as the rules
@@ -16,24 +16,25 @@ import {
 import { ConsoleConfigSchema, type Door } from '@shared/models'
 import { Request as UndiciRequest, Response as UndiciResponse } from 'undici'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AccessApiError, createAccessClient } from '../../src/main/access/client'
+import { AccessApiError, createAccessClient } from '../../src/core/access/client'
 import {
   BURST_POLL_MS,
   DETAILS_POLL_MS,
   FAILURE_BACKOFF_MAX_MS,
   POLL_WITHOUT_SOCKET_MS,
   TRIGGER_COALESCE_MS,
-} from '../../src/main/access/doorStateMonitor'
-import type { UnlockAttempt } from '../../src/main/access/unlockLog'
-import { ConfigSchema, CONFIG_SCHEMA_VERSION, type Config } from '../../src/main/config/schema'
+} from '../../src/core/access/doorStateMonitor'
+import type { UnlockAttempt } from '../../src/core/access/unlockLog'
+import { ConfigSchema, CONFIG_SCHEMA_VERSION, type Config } from '../../src/core/config/schema'
 import {
   DOOR_MONITOR_AUTH_RETRY_MS,
   createConnectionManager,
   type ConnectionServices,
-} from '../../src/main/connection'
-import { accessEndpoint } from '../../src/main/console/endpoints'
-import { createRateLimiter } from '../../src/main/net/rateLimiter'
-import { PinRequiredError, hostPortKey } from '../../src/main/tls/pinning'
+  type DoorCaller,
+} from '../../src/core/connection'
+import { accessEndpoint } from '../../src/core/console/endpoints'
+import { createRateLimiter } from '../../src/core/net/rateLimiter'
+import { PinRequiredError, hostPortKey } from '../../src/core/tls/pinning'
 import { createAccessMock } from '../../scripts/mock-access/app.ts'
 import { SEED_DOORS } from '../../scripts/mock-access/doors.ts'
 
@@ -541,6 +542,122 @@ describe('watchDoorsScreen: two independent watchers', () => {
       error: { kind: 'not-found' },
     })
     expect(h.puts()).toBe(0)
+  })
+})
+
+describe('several pages on an OverWatch Server (DEV-5)', () => {
+  const page = (watcher: string, name = `iPad ${watcher}`): DoorCaller => ({
+    watcher,
+    device: { id: `id-${watcher}`, name },
+  })
+  const A = page('a')
+  const B = page('b')
+
+  it('one page leaving the Live screen does not stop door state for another', async () => {
+    const h = setup({ doorLinks: { cam: FRONT } })
+    h.manager.watchDoors(true, A)
+    h.manager.watchDoors(true, B)
+    await tick()
+    h.clearReads()
+    h.manager.watchDoors(false, A)
+    // Said twice, it still only takes its own watch away.
+    h.manager.watchDoors(false, A)
+    await tick(POLL_WITHOUT_SOCKET_MS * 4)
+    expect(h.access.doors).toHaveBeenCalled()
+    h.manager.doorWatcherGone('b')
+    h.clearReads()
+    await tick(FAILURE_BACKOFF_MAX_MS)
+    expect(h.access.doors).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('one page closing the Doors screen gets nothing, and the other keeps it live', async () => {
+    const h = setup()
+    h.manager.watchDoorsScreen(true, A)
+    await tick()
+    expect(value(h.manager.watchDoorsScreen(true, B)).doors).toHaveLength(3)
+    await tick(TRIGGER_COALESCE_MS)
+    const pushed = h.screens().length
+    expect(value(h.manager.watchDoorsScreen(false, A))).toEqual(emptyDoorsScreenState())
+    expect(h.screens()).toHaveLength(pushed)
+    h.setDoors([door(FRONT, { relay: 'unlock' })])
+    await tick(POLL_WITHOUT_SOCKET_MS * 4)
+    expect(h.screens().at(-1)?.doors).toHaveLength(1)
+  })
+
+  it('a page that is gone watches neither, and an unknown one changes nothing', async () => {
+    const h = setup({ doorLinks: { cam: FRONT } })
+    h.manager.watchDoors(true, A)
+    h.manager.watchDoorsScreen(true, A)
+    await tick()
+    h.manager.doorWatcherGone('b')
+    h.clearReads()
+    await tick(POLL_WITHOUT_SOCKET_MS * 4)
+    expect(h.access.doors).toHaveBeenCalled()
+    h.manager.doorWatcherGone('a')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('opening it while another page has it open reads the doors and the details now', async () => {
+    const h = setup()
+    h.manager.watchDoorsScreen(true, A)
+    await tick()
+    h.clearReads()
+    h.manager.watchDoorsScreen(true, B)
+    await tick(TRIGGER_COALESCE_MS)
+    expect(h.access.doors).toHaveBeenCalledTimes(1)
+    expect(h.access.emergencyStatus).toHaveBeenCalledTimes(1)
+    expect(h.access.lockRule).toHaveBeenCalledTimes(3)
+    // Refresh closes and opens; the other page keeps it from starting afresh.
+    h.clearReads()
+    h.manager.watchDoorsScreen(false, B)
+    h.manager.watchDoorsScreen(true, B)
+    await tick(TRIGGER_COALESCE_MS)
+    expect(h.access.doors).toHaveBeenCalled()
+    expect(h.access.emergencyStatus).toHaveBeenCalled()
+    expect(h.puts()).toBe(0)
+  })
+
+  it('a change that shows up in the answer to one page is pushed to the others', () => {
+    const h = setup({ accessEnabled: false })
+    const first = value(h.manager.watchDoorsScreen(true, A))
+    expect(first.error?.kind).toBe('disabled')
+    // The token goes without the manager being told, so nothing has been pushed yet.
+    h.services.current.console.accessEnabled = true
+    delete h.services.credentials.accessToken
+    expect(h.screens()).toEqual([])
+    const second = value(h.manager.watchDoorsScreen(true, B))
+    expect(second.error?.kind).toBe('auth')
+    expect(h.screens()).toEqual([second])
+  })
+
+  it('an action needs the Doors screen open on the page that asks (DOOR-4)', async () => {
+    const h = setup()
+    h.manager.watchDoorsScreen(true, A)
+    await tick()
+    const refused = await h.manager.doorAction({ doorId: FRONT, action: 'unlock' }, B)
+    expect(refused).toMatchObject({ ok: false, error: { kind: 'not-found' } })
+    expect(h.puts()).toBe(0)
+    expect((await h.manager.doorAction({ doorId: FRONT, action: 'unlock' }, A)).ok).toBe(true)
+    expect(h.puts()).toBe(1)
+  })
+
+  it('logs which device asked, refusals included (DOOR-5)', async () => {
+    const h = setup({ doorLinks: { cam: FRONT } })
+    h.manager.watchDoorsScreen(true, A)
+    await tick()
+    await h.manager.unlockDoor('cam', A)
+    await h.manager.unlockDoor('no-link', B)
+    await h.manager.doorAction({ doorId: BACK, action: 'lock' }, A)
+    await h.manager.doorAction({ doorId: BACK, action: 'lock' }, B)
+    await h.manager.setDoorEmergency({ lockdown: true, evacuation: false }, B)
+    expect(h.attempts.map((a) => [a.result, a.deviceId, a.deviceName])).toEqual([
+      ['success', 'id-a', 'iPad a'],
+      ['failure', 'id-b', 'iPad b'],
+      ['success', 'id-a', 'iPad a'],
+      ['failure', 'id-b', 'iPad b'],
+      ['success', 'id-b', 'iPad b'],
+    ])
   })
 })
 
@@ -1199,7 +1316,7 @@ describe('doorAction: the log and the status (DOOR-5, CON-5)', () => {
       new AccessApiError('The console refused the lock rule.', { kind: 'forbidden', status: 403 }),
     )
     const result = await h.manager.doorAction({ doorId: FRONT, action: 'lock' })
-    // `forbidden` is the contract's `auth` (src/main/ipc/errors.ts).
+    // `forbidden` is the contract's `auth` (src/core/ipc/errors.ts).
     expect(result).toMatchObject({ ok: false, error: { kind: 'auth', retryable: false } })
     expect(h.attempts).toEqual([
       expect.objectContaining({

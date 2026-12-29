@@ -62,6 +62,19 @@ export function pollingDraftFrom(polling: AccessPolling): PollingDraft {
   return draftOf((field) => polling[field])
 }
 
+/** The draft once another device saved: only the fields nobody has touched here follow. */
+export function pollingDraftAfter(
+  draft: PollingDraft,
+  before: AccessPolling,
+  after: AccessPolling,
+): PollingDraft {
+  const next = { ...draft }
+  for (const field of ACCESS_POLLING_FIELDS) {
+    if (parsePollingField(field, draft[field]) === before[field]) next[field] = String(after[field])
+  }
+  return next
+}
+
 /** What "Reset to defaults" fills in. Nothing is saved until Save. */
 export function defaultPollingDraft(): PollingDraft {
   return draftOf((field) => ACCESS_POLLING_BOUNDS[field].default)

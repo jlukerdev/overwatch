@@ -21,7 +21,8 @@ import {
   type ViewProtectApi,
   type WindowState,
 } from '@shared/ipc'
-import { applyCameraState, useAppStore } from '../../src/renderer/src/state/appStore'
+import { ViewSchema } from '@shared/models'
+import { applyCameraState, keepShownView, useAppStore } from '../../src/renderer/src/state/appStore'
 
 function endpointStatus(
   endpoint: 'protect' | 'access',
@@ -98,6 +99,7 @@ interface FakeBridge {
   pushCameraState: (change: CameraStateChange) => void
   pushDoorStates: (states: DoorStates) => void
   pushWindowState: (state: WindowState) => void
+  pushStateChanged: () => void
   offCalls: () => number
 }
 
@@ -108,6 +110,7 @@ function fakeBridge(overrides: Partial<ViewProtectApi> = {}): FakeBridge {
   const runtimeListeners = new Set<Listener<StreamRuntime>>()
   const doorStateListeners = new Set<Listener<DoorStates>>()
   const windowStateListeners = new Set<Listener<WindowState>>()
+  const changedListeners = new Set<() => void>()
   let offs = 0
 
   const subscribeTo = <T>(set: Set<Listener<T>>, listener: Listener<T>): (() => void) => {
@@ -138,7 +141,7 @@ function fakeBridge(overrides: Partial<ViewProtectApi> = {}): FakeBridge {
     // itself (P2.3), so no store test drives these yet.
     ensureStream: unimplemented('ensureStream'),
     // P3.1: driven by viewsStore.test.ts.
-    setViews: unimplemented('setViews'),
+    changeViews: unimplemented('changeViews'),
     setLastView: unimplemented('setLastView'),
     setDefaultView: unimplemented('setDefaultView'),
     setLaunchFullScreen: unimplemented('setLaunchFullScreen'),
@@ -168,6 +171,7 @@ function fakeBridge(overrides: Partial<ViewProtectApi> = {}): FakeBridge {
     setFullScreen: unimplemented('setFullScreen'),
     onWindowState: (listener) => subscribeTo(windowStateListeners, listener),
     onRecover: () => () => undefined,
+    onStateChanged: (listener) => subscribeTo(changedListeners, listener),
     onDoorsScreen: () => () => undefined,
     onConnection: (listener) => subscribeTo(connectionListeners, listener),
     onCameras: (listener) => subscribeTo(cameraListeners, listener),
@@ -201,6 +205,9 @@ function fakeBridge(overrides: Partial<ViewProtectApi> = {}): FakeBridge {
     },
     pushWindowState: (state) => {
       for (const listener of windowStateListeners) listener(state)
+    },
+    pushStateChanged: () => {
+      for (const listener of changedListeners) listener()
     },
     offCalls: () => offs,
   }
@@ -281,7 +288,7 @@ describe('load', () => {
 })
 
 describe('pushes from main', () => {
-  it('updates the status, replaces the inventory, and unsubscribes all five', () => {
+  it('updates the status, replaces the inventory, and unsubscribes all six', () => {
     const bridge = fakeBridge()
     const unsubscribe = useAppStore.getState().subscribe()
 
@@ -296,7 +303,7 @@ describe('pushes from main', () => {
     expect(useAppStore.getState().cameras.map((c) => c.id)).toEqual(['cam-1', 'cam-2'])
 
     unsubscribe()
-    expect(bridge.offCalls()).toBe(5)
+    expect(bridge.offCalls()).toBe(6)
     // After unsubscribing, a late push must not reach the store.
     bridge.pushCameras([])
     expect(useAppStore.getState().cameras).toHaveLength(2)
@@ -760,5 +767,218 @@ describe('door states (DOOR-6)', () => {
 
     expect(unlockDoor).not.toHaveBeenCalled()
     unsubscribe()
+  })
+})
+
+// Another device's changes on an OverWatch Server.
+describe('refresh', () => {
+  const REVISIONS = { doorLinks: 'd1' }
+
+  /** `getState` answers by hand, in the order the calls were made. */
+  function heldReads() {
+    const reads: ((value: AppState) => void)[] = []
+    const getState = vi.fn(
+      () =>
+        new Promise<IpcResult<AppState>>((resolve) => {
+          reads.push((value) => {
+            resolve({ ok: true, value })
+          })
+        }),
+    )
+    return { reads, getState }
+  }
+  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve))
+  const hosted = (host: string, overrides: Partial<AppState> = {}): AppState => {
+    const state = appState({ revisions: REVISIONS, ...overrides })
+    state.settings.console.host = host
+    return state
+  }
+  const host = (): string | undefined => useAppStore.getState().settings?.console.host
+
+  it('reads the state again on stateChanged, once more for a whole burst', async () => {
+    const { reads, getState } = heldReads()
+    const bridge = fakeBridge({ getState })
+    useAppStore.getState().subscribe()
+    for (let i = 0; i < 5; i += 1) bridge.pushStateChanged()
+    expect(getState).toHaveBeenCalledTimes(1)
+    reads[0]?.(hosted('one.local'))
+    await settle()
+    expect(getState).toHaveBeenCalledTimes(2)
+    reads[1]?.(hosted('two.local'))
+    await settle()
+    expect(getState).toHaveBeenCalledTimes(2)
+    expect(host()).toBe('two.local')
+  })
+
+  it('drops a read that a save overtook and reads again', async () => {
+    const { reads, getState } = heldReads()
+    fakeBridge({
+      getState,
+      setMode: () => Promise.resolve({ ok: true, value: hosted('saved.local') }),
+    })
+    void useAppStore.getState().refresh()
+    await useAppStore.getState().setMode('protect')
+    reads[0]?.(hosted('old.local'))
+    await settle()
+    expect(host()).toBe('saved.local')
+    reads[1]?.(hosted('newest.local'))
+    await settle()
+    expect(host()).toBe('newest.local')
+  })
+
+  it('keeps every object that did not change, and a push that came during the read', async () => {
+    const { reads, getState } = heldReads()
+    const bridge = fakeBridge({ getState })
+    useAppStore.getState().subscribe()
+    void useAppStore.getState().refresh()
+    reads[0]?.(hosted('one.local', { cameras: [camera('cam-1')] }))
+    await settle()
+    const before = useAppStore.getState()
+
+    void useAppStore.getState().refresh()
+    reads[1]?.(hosted('one.local', { cameras: [camera('cam-1')] }))
+    await settle()
+    expect(useAppStore.getState().settings).toBe(before.settings)
+    expect(useAppStore.getState().cameras).toBe(before.cameras)
+
+    void useAppStore.getState().refresh()
+    bridge.pushCameras([camera('cam-2')])
+    reads[2]?.(hosted('two.local', { cameras: [camera('cam-1')] }))
+    await settle()
+    expect(host()).toBe('two.local')
+    expect(useAppStore.getState().settings?.views).toBe(before.settings?.views)
+    expect(useAppStore.getState().cameras.map((c) => c.id)).toEqual(['cam-2'])
+  })
+
+  it('keeps which Views are personal, from a load and from a refresh', async () => {
+    let ids = ['own']
+    fakeBridge({
+      getState: () =>
+        Promise.resolve({ ok: true, value: hosted('one.local', { personalViewIds: ids }) }),
+    })
+    await useAppStore.getState().load()
+    expect(useAppStore.getState().personalViewIds).toEqual(['own'])
+    ids = ['own', 'other']
+    await useAppStore.getState().refresh()
+    expect(useAppStore.getState().personalViewIds).toEqual(['own', 'other'])
+  })
+
+  it('changes nothing when it fails', async () => {
+    fakeBridge({
+      getState: () =>
+        Promise.resolve({
+          ok: false,
+          error: { kind: 'network', message: 'No answer', endpoint: null, retryable: true },
+        }),
+    })
+    const before = useAppStore.getState()
+    await useAppStore.getState().refresh()
+    expect(useAppStore.getState()).toEqual(before)
+  })
+
+  it('sends the revision the door links were built from, and reads again when refused', async () => {
+    const refused: IpcResult<AppState> = {
+      ok: false,
+      error: {
+        kind: 'bad-request',
+        message: 'Changed on another device',
+        endpoint: null,
+        retryable: false,
+      },
+    }
+    const setMode = vi.fn(() => Promise.resolve(refused))
+    const setDoorLinks = vi.fn(() => Promise.resolve(refused))
+    const getState = vi.fn(() =>
+      Promise.resolve<IpcResult<AppState>>({ ok: true, value: hosted('one.local') }),
+    )
+    fakeBridge({ getState, setMode, setDoorLinks })
+    await useAppStore.getState().load()
+    await useAppStore.getState().setMode('protect')
+    await settle()
+    expect(getState).toHaveBeenCalledTimes(2)
+    await useAppStore.getState().setDoorLinks({ links: {} })
+    expect(setDoorLinks).toHaveBeenCalledWith({ links: {}, base: 'd1' })
+  })
+
+  it('sends no revision, and reads nothing again, on the desktop', async () => {
+    const setDoorLinks = vi.fn(() =>
+      Promise.resolve<IpcResult<AppState>>({
+        ok: false,
+        error: { kind: 'internal', message: 'no', endpoint: null, retryable: false },
+      }),
+    )
+    const getState = vi.fn(() =>
+      Promise.resolve<IpcResult<AppState>>({ ok: true, value: appState() }),
+    )
+    fakeBridge({ getState, setDoorLinks })
+    await useAppStore.getState().load()
+    await useAppStore.getState().setDoorLinks({ links: {} })
+    await settle()
+    expect(setDoorLinks).toHaveBeenCalledWith({ links: {} })
+    expect(getState).toHaveBeenCalledTimes(1)
+  })
+})
+
+// The last View is stored per device, and a device can have two tabs open.
+describe('the View this page shows, on a server', () => {
+  const stored = (
+    lastViewId: string | null,
+    ids: string[] = ['a', 'b', 'c'],
+    extra: Partial<AppState> = { revisions: { doorLinks: 'd' }, personalViewIds: [] },
+  ): AppState => {
+    const state = appState(extra)
+    state.settings.views = ids.map((id) =>
+      ViewSchema.parse({ id, name: id, cols: 1, rows: 1, cells: [{ col: 0, row: 0 }] }),
+    )
+    state.settings.lastViewId = lastViewId
+    return state
+  }
+  const ok = (value: AppState): Promise<IpcResult<AppState>> => Promise.resolve({ ok: true, value })
+  const shown = (): string | null | undefined => useAppStore.getState().settings?.lastViewId
+
+  it('is not moved by another tab, neither by a refresh nor by an unrelated answer', async () => {
+    let now = stored('a')
+    fakeBridge({ getState: () => ok(now), setLaunchFullScreen: () => ok(now) })
+    await useAppStore.getState().load()
+    now = stored('b')
+    await useAppStore.getState().refresh()
+    expect(shown()).toBe('a')
+    await useAppStore.getState().setLaunchFullScreen(true)
+    expect(shown()).toBe('a')
+  })
+
+  it('moves with this page’s own calls, whatever another tab stored meanwhile', async () => {
+    fakeBridge({
+      getState: () => ok(stored('a')),
+      setLastView: () => ok(stored('c')),
+      changeViews: () => ok(stored('a')),
+    })
+    await useAppStore.getState().load()
+    const result = await useAppStore.getState().setLastView('b', 'protect')
+    expect(shown()).toBe('b')
+    expect(result.ok && result.value.settings.lastViewId).toBe('b')
+    const change = { kind: 'delete', id: 'x' } as const
+    await useAppStore.getState().changeViews({ mode: 'protect', change })
+    expect(shown()).toBe('b')
+    await useAppStore.getState().changeViews({ mode: 'protect', change, lastViewId: 'c' })
+    expect(shown()).toBe('c')
+  })
+
+  it('is the stored one once the shown one is gone, or the mode is another', () => {
+    const current = stored('a').settings
+    expect(keepShownView(current, stored('b', ['b', 'c'])).settings.lastViewId).toBe('b')
+    const rtsp = stored('b')
+    rtsp.settings.mode = 'rtsp'
+    expect(keepShownView(current, rtsp).settings.lastViewId).toBe('b')
+    expect(keepShownView(null, stored('b')).settings.lastViewId).toBe('b')
+  })
+
+  it('stays on the first View when that is shown for want of a stored one', () => {
+    expect(keepShownView(stored(null).settings, stored('b')).settings.lastViewId).toBe('a')
+  })
+
+  it('is always the stored one on the desktop', () => {
+    const desktop = stored('b', ['a', 'b'], {})
+    expect(keepShownView(stored('a').settings, desktop)).toBe(desktop)
   })
 })

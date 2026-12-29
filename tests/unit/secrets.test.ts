@@ -1,4 +1,4 @@
-// P1.1: the safeStorage-backed secrets store (src/main/secrets/secrets.ts). The crypto port is
+// P1.1: the safeStorage-backed secrets store (src/core/secrets/secrets.ts). The crypto port is
 // injected, so these run in plain Node with no Electron: the real `safeStorage` is adapted at the
 // app edge. Covers CON-2 end to end — no plaintext on disk, no plaintext fallback when the keystore
 // is unavailable, and no secret in any error, message or inspected value.
@@ -13,7 +13,7 @@ import {
   SECRETS_FILE_NAME,
   safeStorageCrypto,
   type CryptoPort,
-} from '../../src/main/secrets/secrets'
+} from '../../src/core/secrets/secrets'
 
 const API_KEY = 'protect-key-QQQQ-never-log-me'
 const TOKEN = 'access-token-WWWW-never-log-me'

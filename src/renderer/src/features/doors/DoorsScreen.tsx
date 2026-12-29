@@ -24,6 +24,7 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type { DoorAction, DoorLinks, IpcError } from '@shared/ipc'
 import { defaultAccessPolling } from '@shared/models'
+import { canEdit } from '../../state/access'
 import { useAppStore } from '../../state/appStore'
 import { rejectedCall } from '../../state/rejectedCall'
 import { showToast } from '../../state/toastStore'
@@ -47,7 +48,7 @@ import {
   emergencyModeName,
   emergencyResultToast,
   emergencyStartBlock,
-  SEND_FAILED_REASON,
+  SEND_FAILED,
   type EmergencyMode,
 } from './doorActions'
 import {
@@ -164,10 +165,10 @@ export function DoorsScreen({ onOpenSettings }: { onOpenSettings: () => void }):
       showToast(
         result.ok
           ? doorActionResultToast(result.value)
-          : doorActionFailureToast(action, title, minutes, result.error.message),
+          : doorActionFailureToast(action, title, minutes, result.error),
       )
     } catch {
-      showToast(doorActionFailureToast(action, title, minutes, SEND_FAILED_REASON))
+      showToast(doorActionFailureToast(action, title, minutes, SEND_FAILED))
     } finally {
       actingRef.current.delete(doorId)
       setActing(new Set(actingRef.current))
@@ -183,11 +184,10 @@ export function DoorsScreen({ onOpenSettings }: { onOpenSettings: () => void }):
     const current = useAppStore.getState().doorsScreen.emergency
     if (current === null || (on && emergencyStartBlock(mode, current) !== null)) {
       showToast(
-        emergencyFailureToast(
-          mode,
-          on,
-          'The emergency status changed or is not known right now, so nothing was sent.',
-        ),
+        emergencyFailureToast(mode, on, {
+          kind: 'unavailable',
+          message: 'The emergency status changed or is not known right now, so nothing was sent.',
+        }),
       )
       return
     }
@@ -198,10 +198,10 @@ export function DoorsScreen({ onOpenSettings }: { onOpenSettings: () => void }):
       showToast(
         result.ok
           ? emergencyResultToast(mode, on, result.value)
-          : emergencyFailureToast(mode, on, result.error.message),
+          : emergencyFailureToast(mode, on, result.error),
       )
     } catch {
-      showToast(emergencyFailureToast(mode, on, SEND_FAILED_REASON))
+      showToast(emergencyFailureToast(mode, on, SEND_FAILED))
     } finally {
       emergencyBusyRef.current = false
       setEmergencyBusy(false)
@@ -232,9 +232,10 @@ export function DoorsScreen({ onOpenSettings }: { onOpenSettings: () => void }):
 
   const body = doorsBody(state)
   const warning = doorsReadWarning(state)
-  const camerasNotice = body === 'loading' ? null : cameraListNotice(cameras, links)
+  // Linking is an Editor's (DEV-2), and so is connecting.
+  const camerasNotice = body === 'loading' || !canEdit() ? null : cameraListNotice(cameras, links)
   const banners = activeEmergencies(state.emergency)
-  const errorHint = state.error === null ? null : doorsErrorHint(state.error)
+  const errorHint = state.error === null ? null : doorsErrorHint(state.error, canEdit())
 
   const cardList =
     cards.length === 0 || body === 'loading' ? null : (
@@ -279,7 +280,7 @@ export function DoorsScreen({ onOpenSettings }: { onOpenSettings: () => void }):
   return (
     <section className="doors">
       {/* DOOR-9's polling: the shared Settings bar, at the top above the title row. */}
-      <PollingCard polling={polling ?? defaultAccessPolling()} />
+      {canEdit() ? <PollingCard polling={polling ?? defaultAccessPolling()} /> : null}
 
       <header className="doors__header row">
         <h2 className="doors__title">Doors</h2>
@@ -359,7 +360,7 @@ export function DoorsScreen({ onOpenSettings }: { onOpenSettings: () => void }):
           <p className="emptyState__hint">{state.error?.message}</p>
           {errorHint === null ? null : <p className="emptyState__hint">{errorHint}</p>}
           <div className="emptyState__actions">
-            {errorHint === null ? null : (
+            {errorHint === null || !canEdit() ? null : (
               <button type="button" className="button button--primary" onClick={onOpenSettings}>
                 <GearIcon />
                 Open settings

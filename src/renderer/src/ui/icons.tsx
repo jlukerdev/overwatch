@@ -370,6 +370,16 @@ export function FullScreenIcon(props: IconProps): JSX.Element {
   )
 }
 
+/** A small cell growing to the whole frame: show one camera in the whole grid area (FILL-1). */
+export function FillIcon(props: IconProps): JSX.Element {
+  return (
+    <Svg {...props}>
+      <rect x="1.5" y="2.5" width="13" height="11" rx="1.2" />
+      <path d="M1.5 9.5h4v4M8.5 5h3.5v3.5M12 5L8 9" />
+    </Svg>
+  )
+}
+
 /** Two arrows in from opposite corners: leave full screen (WIN-2). */
 export function ExitFullScreenIcon(props: IconProps): JSX.Element {
   return (

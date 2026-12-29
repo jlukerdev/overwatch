@@ -11,6 +11,7 @@
  * The list, the tab panel and the palette each scroll on their own; the canvas never scrolls, it
  * letterboxes like the Live grid. Buttons, sidebar rows (`.sideItem`), status lines (`.status`)
  * and the empty state are the shared ones (styles.css). Every font size is a `--font-*` token.
+ * Touch sizes and the portrait layout are at the end of the file.
  */
 
 .viewEditor {
@@ -49,6 +50,16 @@
   margin: 0;
   padding: 0.25rem 0.5rem 0.5rem;
   overflow-y: auto;
+  list-style: none;
+}
+
+/* One group's rows on a server (DEV-3); the box around the groups scrolls. */
+.viewEditor__groupRows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
   list-style: none;
 }
 
@@ -325,51 +336,6 @@
   background: var(--bg-raised);
 }
 
-/* View | Cell: two equal tabs across the column, the open one underlined in the accent colour. */
-.viewEditor__tabs {
-  display: flex;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.viewEditor__tab {
-  flex: 1 1 0;
-  min-height: 2.4rem;
-  padding: 0 0.5rem;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease,
-    border-color 120ms ease;
-}
-
-.viewEditor__tab:hover {
-  background: var(--hover-tint);
-  color: var(--fg);
-}
-
-.viewEditor__tab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.viewEditor__tab[aria-selected='true'] {
-  border-bottom-color: var(--accent);
-  color: var(--fg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .viewEditor__tab {
-    transition: none;
-  }
-}
-
 /*
  * The open tab's panel: as tall as its content, up to a little over half the column, then it
  * scrolls, so the palette under it always keeps room (and takes what a folded View group gives
@@ -509,11 +475,6 @@
   min-height: 9rem;
   padding: 0.85rem 0.75rem 0;
   border-top: 1px solid var(--border);
-}
-
-/* The first panel in the column (no tab panel open above it cannot happen, but keep it tidy). */
-.viewEditor__tabs + .viewEditor__palettePanel {
-  border-top: 0;
 }
 
 .viewEditor__palettePanel > .viewEditor__palette {
@@ -828,4 +789,134 @@
   border: 2px solid var(--accent);
   border-radius: 2px;
   pointer-events: none;
+}
+
+/* --- by finger ------------------------------------------------------------------------------------
+ * Targets of at least 44 px: `--control-height` is that here (styles.css), so buttons and fields are
+ * already. The list, the tab panel and the palette still scroll by finger; only the canvas does not.
+ */
+
+/* The palette entry as a button (CameraPalette.tsx), only drawn where the pointer is a finger. */
+.viewEditor__paletteButton {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.viewEditor__paletteButton:active {
+  border-color: var(--accent);
+  cursor: pointer;
+}
+
+.viewEditor__paletteButton:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@media (pointer: coarse) {
+  .editorCanvas {
+    touch-action: none;
+  }
+
+  /* A tap or a drag on the name is the cell's (EditorCanvas.tsx). */
+  .editorCanvas__chip {
+    pointer-events: none;
+  }
+
+  .viewEditor__list {
+    width: 15rem;
+  }
+
+  .viewEditor__side {
+    width: 17rem;
+  }
+
+  .viewEditor__main {
+    padding-bottom: 0.85rem;
+  }
+
+  /* Above the canvas: at the bottom an on-screen keyboard would cover Save. */
+  .viewEditor__canvasBox {
+    order: 1;
+  }
+
+  .viewEditor__saveBar {
+    padding-block: 0.4rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  /* Without its icon "Duplicate" fits the narrower column whole. */
+  .viewEditor__listFooterRow .icon {
+    display: none;
+  }
+
+  .viewEditor__side .tabs__tab,
+  .viewEditor__listItem,
+  .viewEditor__cameraRow,
+  .viewEditor__checkRow,
+  .viewEditor__inlineRow,
+  .viewEditor__paletteItem,
+  .viewEditor__section .viewEditor__sectionToggle {
+    min-height: var(--control-height);
+  }
+
+  /* The label takes the rest of its row, so the whole row can be pressed. */
+  .viewEditor__checkRow label {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    min-height: var(--control-height);
+  }
+
+  .viewEditor__checkRow input[type='checkbox'] {
+    flex-shrink: 0;
+    width: 1.4rem;
+    height: 1.4rem;
+  }
+
+  .viewEditor__range {
+    height: var(--control-height);
+  }
+}
+
+/*
+ * An iPad held upright, or a narrow split window, has no room for three columns: the canvas column takes the width, and the
+ * Views list and the side panel share the space under it.
+ */
+@media (pointer: coarse) and ((orientation: portrait) or (width < 60rem)) {
+  .viewEditor {
+    display: grid;
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  .viewEditor > .emptyState {
+    grid-column: 1 / -1;
+    grid-row: 1 / -1;
+  }
+
+  .viewEditor__main {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .viewEditor__list,
+  .viewEditor__side {
+    grid-row: 2;
+    width: auto;
+    border-top: 1px solid var(--border);
+  }
+
+  /* The column is short here: leave the palette more of it. */
+  .viewEditor__tabPanel {
+    max-height: 46%;
+  }
+
+  .viewEditor__palettePanel > .viewEditor__palette {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    align-content: start;
+  }
 }

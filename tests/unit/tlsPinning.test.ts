@@ -1,4 +1,4 @@
-// P1.2 (CON-3, R4, NFR-9): trust-on-first-use certificate pinning in src/main/tls/pinning.ts.
+// P1.2 (CON-3, R4, NFR-9): trust-on-first-use certificate pinning in src/core/tls/pinning.ts.
 //
 // These tests run against real TLS servers. The certificates are self-signed and generated here
 // with the system `openssl` into a temp dir (the same approach as scripts/mock-access/server.ts),
@@ -23,8 +23,8 @@ import {
   fingerprintsMatch,
   hostPortKey,
   normalizeFingerprint,
-} from '../../src/main/tls/pinning'
-import type { PinStore } from '../../src/main/tls/pinning'
+} from '../../src/core/tls/pinning'
+import type { PinStore } from '../../src/core/tls/pinning'
 
 const HOST = '127.0.0.1'
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'

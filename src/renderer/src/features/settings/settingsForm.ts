@@ -65,6 +65,30 @@ export function consoleSignature(settings: Settings): string {
 }
 
 /**
+ * The draft once the saved values went from `before` to `after`. A save from this form starts a fresh
+ * one. A change from another device moves only the fields nobody has touched here, and never takes a
+ * typed key or token.
+ */
+export function consoleDraftAfter(
+  draft: ConsoleDraft,
+  before: Settings,
+  after: Settings,
+): ConsoleDraft {
+  if (isConsoleDirty(draft, before) && !isConsoleDirty(draft, after)) return consoleDraftFrom(after)
+  const old = consoleDraftFrom(before)
+  const now = consoleDraftFrom(after)
+  const keep = (field: 'host' | 'accessBaseUrl'): string =>
+    draft[field].trim() === old[field] ? now[field] : draft[field]
+  return {
+    ...draft,
+    host: keep('host'),
+    accessBaseUrl: keep('accessBaseUrl'),
+    accessEnabled:
+      draft.accessEnabled === old.accessEnabled ? now.accessEnabled : draft.accessEnabled,
+  }
+}
+
+/**
  * Whether Save should be enabled. Only the three fields `setConsole` carries count: the secrets have
  * their own buttons, and the fingerprints are written by `acceptCertificate`/`repinCertificate`
  * alone (ipc.ts, `ConsoleInputSchema`).

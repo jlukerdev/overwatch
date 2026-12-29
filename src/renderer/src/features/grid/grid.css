@@ -115,6 +115,18 @@
   font-size: var(--font-xs);
 }
 
+/* A touch screen has no hover to bring it back and no key to press instead: always there. */
+@media (hover: none) {
+  .focusBar__exit {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .focusBar__key {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .focusBar__exit {
     transition: none;
@@ -254,6 +266,63 @@
   width: var(--control-height);
 }
 
+@media (pointer: coarse) {
+  /* Room for the rail's 44px controls. */
+  .viewSwitcher--collapsed {
+    width: 3.5rem;
+  }
+
+  .viewSwitcher__item {
+    align-items: center;
+  }
+
+  .viewSwitcher__list {
+    overscroll-behavior: none;
+  }
+}
+
+/* --- The two groups of a server's View lists, here and in the View editor (DEV-3) --------------- */
+
+.viewGroup {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.viewGroup + .viewGroup {
+  margin-top: 0.75rem;
+}
+
+.viewGroup__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 1.75rem;
+  padding-left: 0.5rem;
+}
+
+.viewGroup__title {
+  font-size: var(--font-sm);
+  font-weight: 600;
+}
+
+.viewGroup__empty {
+  margin: 0;
+  padding: 0 0.5rem;
+  color: var(--muted);
+  font-size: var(--font-sm);
+}
+
+/* The rail: a line between the groups is all there is room for. */
+.viewSwitcher__divider {
+  flex-shrink: 0;
+  width: 1.25rem;
+  margin: 0.25rem 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
 .viewSwitcher__empty,
 .viewSwitcher__error {
   margin: 0;
@@ -282,6 +351,8 @@
   position: absolute;
   overflow: hidden;
   inset: 0;
+  /* A finger on the wall never zooms or drags the page; cells handle their own gestures. */
+  touch-action: none;
 }
 
 /*

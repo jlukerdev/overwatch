@@ -3,15 +3,15 @@
 //
 // The renderer imports this, so there are **no Node and no Electron imports** — only zod, which the
 // renderer already needs to validate IPC payloads (CLAUDE.md). It also may not import from
-// `src/main/` at all: `tsconfig.web.json` lists `src/shared/**` and the renderer bundle must not
-// reach into main. That is why these schemas live here and not in `src/main/config/schema.ts`,
+// `src/core/` or `src/main/` at all: `tsconfig.web.json` lists `src/shared/**` and the renderer
+// bundle must not reach into the backend. That is why these schemas live here and not in `src/core/config/schema.ts`,
 // which composes them into the persisted file (the `schemaVersion` envelope, defaults, migrations).
 //
 // Quality types live in ./quality (QUAL preamble) — import them from there.
 //
 // The last section of this file is the **runtime** domain: `Camera`, `CameraEvent`,
 // `CameraStateChange` (P1.3, trimmed from the generated Protect types) and `Door` (P1.4, trimmed
-// from `src/main/access/types.ts`). Those come from the API clients rather than from the config, but
+// from `src/core/access/types.ts`). Those come from the API clients rather than from the config, but
 // they live here for the same reason the config schemas do: the renderer needs them and they are
 // what crosses IPC (P1.5). Main maps the wire shapes onto them; nothing wire-shaped belongs here.
 //
@@ -181,7 +181,7 @@ export type View = z.infer<typeof ViewSchema>
  *
  * The two fingerprints are separate on purpose: **TLS pinning is per host:port** (P0.4 §4, SPEC
  * §5.2), and the Access developer API answers on 12445 while Protect is behind 443, so one pin
- * cannot cover both. Their format is P1.2's business (`src/main/tls/`), so they are only checked for
+ * cannot cover both. Their format is P1.2's business (`src/core/tls/`), so they are only checked for
  * being non-empty strings here.
  */
 export const ConsoleConfigSchema = z
@@ -197,7 +197,7 @@ export const ConsoleConfigSchema = z
     /**
      * CON-4's launch exception: `true` once a connect has worked (the devices feed reached `open`),
      * back to `false` when the user clears or replaces the Protect key or moves the Protect
-     * endpoint. Main alone writes it (src/main/connection.ts) — it is not in `ConsoleInput`, so a
+     * endpoint. Main alone writes it (src/core/connection.ts) — it is not in `ConsoleInput`, so a
      * Settings save cannot set it. Defaulted, so a file written before it existed loads as `false`
      * with no schemaVersion bump: such a user has simply not connected under this rule yet.
      */
@@ -399,7 +399,7 @@ export type RtspConfig = z.infer<typeof RtspConfigSchema>
 
 /**
  * Everything the app persists apart from `schemaVersion`, which is a storage detail
- * (src/main/config/schema.ts adds it). This is the shape that crosses IPC to the renderer (P1.5).
+ * (src/core/config/schema.ts adds it). This is the shape that crosses IPC to the renderer (P1.5).
  *
  * `views` / `lastViewId` here are the **Protect** mode's; the RTSP mode keeps its own pair in
  * `rtsp` (MODE-4). Main shows the renderer the active mode's pair under these two names.
@@ -409,7 +409,7 @@ export type RtspConfig = z.infer<typeof RtspConfigSchema>
  * whole config over it would cost every View.
  *
  * `defaultViewId` (VIEW-9) is the View the app opens on at every launch: main copies it into
- * `lastViewId` once per process when it names a stored View (src/main/config/modeViews.ts,
+ * `lastViewId` once per process when it names a stored View (src/core/config/modeViews.ts,
  * `withDefaultViewsApplied`). `null` keeps VIEW-6's "reopen the last View". Not checked against
  * `views[]` either, for the same reason; absent loads as `null`, with no `schemaVersion` bump.
  */
@@ -434,8 +434,8 @@ export type Settings = z.infer<typeof SettingsSchema>
 // Runtime domain: what the API clients produce and what crosses IPC (P1.5)
 //
 // These are **trimmed** shapes, not the wire shapes. The wire shapes are the generated Protect types
-// (`src/main/protect/generated.ts`, via `protect/types.ts`) and the Access schemas
-// (`src/main/access/types.ts`); main maps those onto the schemas below. Two reasons for the split:
+// (`src/core/protect/generated.ts`, via `protect/types.ts`) and the Access schemas
+// (`src/core/access/types.ts`); main maps those onto the schemas below. Two reasons for the split:
 // the renderer must never see a field it has no business with (an RTSPS URL, CON-2/NFR-9), and the
 // clients parse leniently (SPEC R8/R11) so that one new or changed field from a console upgrade
 // cannot empty the camera list.
@@ -535,7 +535,7 @@ export type DoorPosition = (typeof DOOR_POSITIONS)[number]
  *
  * From Ubiquiti's official Access API reference (SPEC §5.2, R3); the read calls have been checked
  * on one console, while unlock and the PUTs are still for OS-1 to confirm. The wire shape and its
- * leniencies live in `src/main/access/types.ts`. `relay` and
+ * leniencies live in `src/core/access/types.ts`. `relay` and
  * `position` keep their enums here because the Access schemas already normalize the wire values
  * (relay: anything else is rejected in main, where it can be reported; position: anything but
  * open/close arrives as `null`), so the renderer never sees a surprising value.

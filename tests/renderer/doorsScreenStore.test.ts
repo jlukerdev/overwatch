@@ -6,6 +6,7 @@
 // and the two calls that change a physical door are passed through exactly once each, by nothing
 // but their own action (DOOR-3/4). The watch-retry policy is doorWatchRetry.test.ts's.
 import {
+  ipcFail,
   emptyDoorsScreenState,
   type AppState,
   type DoorsScreenState,
@@ -57,6 +58,7 @@ function fakeBridge(overrides: Partial<ViewProtectApi>): Fake {
     onCameraState: none,
     onDoorStates: none,
     onWindowState: none,
+    onStateChanged: none,
     onDoorsScreen: (listener) => {
       listeners.add(listener)
       return () => {
@@ -273,6 +275,17 @@ describe('the calls that change a door (DOOR-3/4)', () => {
     await useAppStore.getState().setDoorEmergency({ lockdown: true, evacuation: false })
 
     expect(setDoorEmergency).toHaveBeenCalledExactlyOnceWith({ lockdown: true, evacuation: false })
+  })
+
+  it('says when the server cannot be reached, and just waits for a backend that is starting', async () => {
+    const answers = [ipcFail('network', 'No server.'), ipcFail('not-ready', 'Starting.')]
+    fakeBridge({
+      watchDoorsScreen: () => Promise.resolve(answers.shift() ?? ipcFail('internal', '')),
+    })
+    await useAppStore.getState().watchDoorsScreen(true)
+    expect(useAppStore.getState().doorsScreen.error?.message).toBe('No server.')
+    await useAppStore.getState().watchDoorsScreen(true)
+    expect(useAppStore.getState().doorsScreen).toEqual(EMPTY)
   })
 
   it('never acts on a door from a watch or a push: those only read', async () => {

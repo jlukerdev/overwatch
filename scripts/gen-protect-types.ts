@@ -1,7 +1,7 @@
-// Generate src/main/protect/generated.ts from the vendored Protect contract (P0.3b).
+// Generate src/core/protect/generated.ts from the vendored Protect contract (P0.3b).
 // Node 24 runs this file directly (type stripping): erasable TypeScript syntax only.
 //
-//   node scripts/gen-protect-types.ts           (re)write src/main/protect/generated.ts
+//   node scripts/gen-protect-types.ts           (re)write src/core/protect/generated.ts
 //   node scripts/gen-protect-types.ts --check   exit 1 if the committed file is out of date
 //
 // The output is a pure function of the contract file and the pinned openapi-typescript version
@@ -14,7 +14,7 @@ import openapiTS, { astToString } from 'openapi-typescript'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CONTRACT_PATH = join(ROOT, 'docs', 'reference', 'protect-openapi-v7.3.74.json')
-const OUTPUT_PATH = join(ROOT, 'src', 'main', 'protect', 'generated.ts')
+const OUTPUT_PATH = join(ROOT, 'src', 'core', 'protect', 'generated.ts')
 
 /** Repo-relative POSIX path, so the header is identical on every platform. */
 function repoPath(path: string): string {

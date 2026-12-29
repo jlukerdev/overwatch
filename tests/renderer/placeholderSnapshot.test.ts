@@ -42,6 +42,7 @@ const EVERY_KIND: readonly PlayerPlaceholder[] = [
   { kind: 'codec-unsupported', mime: 'video/mp4' },
   { kind: 'stream-error', error: ERROR },
   { kind: 'stream-failed' },
+  { kind: 'tap-to-play' },
 ]
 
 describe('placeholderSnapshot', () => {
@@ -86,6 +87,7 @@ describe('placeholderTone', () => {
       ['codec-unsupported', 'alert'],
       ['stream-error', 'alert'],
       ['stream-failed', 'alert'],
+      ['tap-to-play', 'alert'],
     ])
   })
 })

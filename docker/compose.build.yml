@@ -1,0 +1,8 @@
+# For development: builds the server image from this repository instead of downloading it.
+#
+#   docker compose -f compose.yml -f compose.build.yml up -d --build
+services:
+  overwatch:
+    image: overwatch-server:local
+    build:
+      context: ..

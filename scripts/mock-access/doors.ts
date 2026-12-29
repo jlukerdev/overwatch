@@ -44,7 +44,7 @@ import type {
   AccessLockRule,
   AccessLockRuleRequest,
   DoorLockRelayStatus,
-} from '../../src/main/access/types.ts'
+} from '../../src/core/access/types.ts'
 
 /**
  * A door as the mock sends it: the documented fields, plus what a real console sends that the

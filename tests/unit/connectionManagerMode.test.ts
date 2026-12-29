@@ -1,5 +1,5 @@
 // MODE-4: **in RTSP mode the app makes no Protect or Access call of any kind** — the connection
-// manager's half (src/main/connection.ts). The fakes record every request and every socket, so
+// manager's half (src/core/connection.ts). The fakes record every request and every socket, so
 // "no call" is asserted directly: with `mode: 'rtsp'` each of the manager's methods leaves the fake
 // Protect and Access clients untouched and opens no feed and no door socket, and switching to RTSP
 // with everything running stops it all and empties the inventory. Switching back follows CON-4's
@@ -9,24 +9,24 @@
 import { IPC_EVENTS, emptyDoorsScreenState, type DoorsScreenState } from '@shared/ipc'
 import { CameraSchema, ConsoleConfigSchema, type AppMode, type Camera } from '@shared/models'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AccessApiError } from '../../src/main/access/client'
-import { POLL_WITHOUT_SOCKET_MS, TRIGGER_COALESCE_MS } from '../../src/main/access/doorStateMonitor'
-import type { DoorNotificationHandlers } from '../../src/main/access/doorStateMonitor'
-import type { UnlockAttempt } from '../../src/main/access/unlockLog'
-import { ConfigSchema, CONFIG_SCHEMA_VERSION, type Config } from '../../src/main/config/schema'
+import { AccessApiError } from '../../src/core/access/client'
+import { POLL_WITHOUT_SOCKET_MS, TRIGGER_COALESCE_MS } from '../../src/core/access/doorStateMonitor'
+import type { DoorNotificationHandlers } from '../../src/core/access/doorStateMonitor'
+import type { UnlockAttempt } from '../../src/core/access/unlockLog'
+import { ConfigSchema, CONFIG_SCHEMA_VERSION, type Config } from '../../src/core/config/schema'
 import {
   DOOR_MONITOR_AUTH_RETRY_MS,
   createConnectionManager,
   type ConnectionServices,
-} from '../../src/main/connection'
-import { toIpcError } from '../../src/main/ipc/errors'
-import { createRateLimiter } from '../../src/main/net/rateLimiter'
+} from '../../src/core/connection'
+import { toIpcError } from '../../src/core/ipc/errors'
+import { createRateLimiter } from '../../src/core/net/rateLimiter'
 import type {
   ProtectSubscription,
   ProtectSubscriptionOptions,
   SubscriptionState,
-} from '../../src/main/protect/subscriptions'
-import { hostPortKey } from '../../src/main/tls/pinning'
+} from '../../src/core/protect/subscriptions'
+import { hostPortKey } from '../../src/core/tls/pinning'
 
 const FP =
   '7B:12:B7:0C:1A:2B:3C:4D:5E:6F:70:81:92:A3:B4:C5:D6:E7:F8:09:1A:2B:3C:4D:5E:6F:70:81:92:A3:B4:C5'

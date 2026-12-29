@@ -105,6 +105,12 @@ export interface LivePlayerProps {
    * player. `<Cell>` passes it only in RTSP mode; Protect mode's audio comes from the mic flags.
    */
   readonly onStreamAudio?: ((cameraId: string, hasAudio: boolean) => void) | undefined
+  /**
+   * AUD-2: the browser refused this player's sound, and it plays on muted. WebKit allows an unmute
+   * only from a press, so a quality swap or a reconnect of the cell being heard loses it. The caller
+   * should mute the cell, so its button says so and the next press unmutes. Read through a ref.
+   */
+  readonly onAudioBlocked?: ((cameraId: string) => void) | undefined
 }
 
 export function LivePlayer({
@@ -115,6 +121,7 @@ export function LivePlayer({
   fit = 'contain',
   onPlayingChange,
   onStreamAudio,
+  onAudioBlocked,
 }: LivePlayerProps): JSX.Element {
   // CAM-3 comes from the inventory's `state`, never from whether a stream started: `camerasStore`
   // already decides what each Protect state means, including the undocumented ones (SPEC R8/R11).
@@ -139,6 +146,10 @@ export function LivePlayer({
   useEffect(() => {
     onStreamAudioRef.current = onStreamAudio
   }, [onStreamAudio])
+  const onAudioBlockedRef = useRef(onAudioBlocked)
+  useEffect(() => {
+    onAudioBlockedRef.current = onAudioBlocked
+  }, [onAudioBlocked])
 
   useEffect(() => {
     const container = containerRef.current
@@ -152,6 +163,9 @@ export function LivePlayer({
       onPlaceholder: setPlaceholder,
       onStreamAudio: (hasAudio) => {
         onStreamAudioRef.current?.(cameraId, hasAudio)
+      },
+      onAudioBlocked: () => {
+        onAudioBlockedRef.current?.(cameraId)
       },
     })
     controllerRef.current = controller
@@ -174,9 +188,25 @@ export function LivePlayer({
     const stallTimer = setInterval(() => {
       controller.pollStalls()
     }, STALL_POLL_MS)
+    // An iPad was unlocked, or its browser came back to the front.
+    const onVisibility = (): void => {
+      if (!document.hidden) controller.resume()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    // Any press starts a video the browser would not start by itself. In the capture phase, because
+    // the overlay's controls stop their events; both events, because WebKit does not count every
+    // `pointerup` as a press.
+    const onPress = (): void => {
+      controller.playBlocked()
+    }
+    document.addEventListener('pointerup', onPress, { capture: true })
+    document.addEventListener('click', onPress, { capture: true })
 
     return () => {
       clearInterval(stallTimer)
+      document.removeEventListener('visibilitychange', onVisibility)
+      document.removeEventListener('pointerup', onPress, { capture: true })
+      document.removeEventListener('click', onPress, { capture: true })
       offRuntime()
       offRecover()
       // Closes both layers' sockets, detaches MSE, revokes the object URLs and drops the elements.
@@ -265,6 +295,10 @@ function PlayerPlaceholderView({
 interface PlayerController {
   dispatch: (event: PlayerEvent) => void
   pollStalls: () => void
+  /** The page is on screen again (MsePlayer.resume). */
+  resume: () => void
+  /** The user pressed something: starts what the browser was holding back. */
+  playBlocked: () => void
   /** The visible layer's audio: volume applied first, then `muted` (header). */
   setAudio: (muted: boolean, volume: number) => void
   dispose: () => void
@@ -310,6 +344,8 @@ function createPlayerController(input: {
   readonly onPlaceholder: (placeholder: PlayerPlaceholder | null) => void
   /** RTSP-4: whether the visible layer carries audio, on each change (`reportAudio`). */
   readonly onStreamAudio: (hasAudio: boolean) => void
+  /** The visible layer plays on without the sound asked for. */
+  readonly onAudioBlocked: () => void
 }): PlayerController {
   let state: PlayerState = initialPlayerState({
     cameraId: input.cameraId,
@@ -431,6 +467,12 @@ function createPlayerController(input: {
         layer.audio = hasAudio
         reportAudio()
       },
+      onPlayBlocked: (blocked) => {
+        dispatch({ type: 'playBlocked', id, blocked })
+      },
+      onAudioBlocked: () => {
+        if (!disposed && state.current?.id === id) input.onAudioBlocked()
+      },
     })
     layers.set(id, {
       element,
@@ -493,13 +535,28 @@ function createPlayerController(input: {
         // with its socket closed is left alone here (and the machine ignores anything but an
         // unproven `incoming` regardless). Only visible time counts: the first-frame callback does
         // not run while the window is hidden (playerTiming.PaintWindow).
-        const paint = paintWindowStep(layer.paint, { nowMs: atMs, hidden, painted: sample.painted })
+        // Nor does time spent waiting for a tap.
+        const paint = paintWindowStep(layer.paint, {
+          nowMs: atMs,
+          hidden: hidden || sample.blocked,
+          painted: sample.painted,
+        })
         layer.paint = paint.state
         if (paint.overdue) {
           console.warn(NO_FIRST_FRAME_WARNING)
           dispatch({ type: 'firstFrameTimeout', id })
         }
       }
+    },
+    resume: () => {
+      for (const layer of layers.values()) {
+        // iPadOS freezes the poll as well: the time away must not count as a frozen picture.
+        layer.stall = null
+        layer.element.resume()
+      }
+    },
+    playBlocked: () => {
+      for (const layer of layers.values()) layer.element.playIfBlocked()
     },
     setAudio: (nextMuted: boolean, nextVolume: number) => {
       muted = nextMuted

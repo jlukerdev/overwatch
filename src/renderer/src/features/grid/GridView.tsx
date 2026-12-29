@@ -36,8 +36,8 @@
 // decoding (Cell.tsx). Only for a slot on screen (`canPrewarm`): never the filled slot (pinned, so no
 // upcoming rotation), a slot covered by it, or a slot drawn at zero size.
 //
-// **Fill lives here too** (P3.5; FILL-1/2/3, QUAL-5/6). Clicking a camera cell fills the grid area with
-// it, and that is this component re-placing one slot, not another component appearing: the filled
+// **Fill lives here too** (P3.5; FILL-1/2/3, QUAL-5/6). Clicking a camera cell (on touch,
+// double-tapping it) fills the grid area with it, and that is this component re-placing one slot, not another component appearing: the filled
 // slot keeps its key, its `<Cell>` and its `<LivePlayer>`, gets `gridView__slot--filled` (the whole
 // grid area; the header and the View switcher stay usable beside it, grid.css) instead of its rectangle, and is
 // handed the slot's `fillQuality` and `FILL_FIT`. The player's own quality swap does the rest
@@ -96,7 +96,7 @@ import { useAppStore } from '../../state/appStore'
 import { audioActions, isSlotAudible, useAudioStore } from '../../state/audioStore'
 import { isMuteAllKey } from '../audio/muteShortcut'
 import { NO_STREAM_AUDIO, streamAudioStep } from '../audio/streamAudio'
-import { viewsActions, type ViewResult } from '../../state/viewsStore'
+import { useMayEditView, viewsActions, type ViewResult } from '../../state/viewsStore'
 import { Cell } from '../cells/Cell'
 import { MissingCell } from '../cells/MissingCell'
 import { overlayAutoHideMs } from '../cells/overlayVisibility'
@@ -109,6 +109,7 @@ import {
   filledQuality,
   filledSlotKey,
   isFillExitKey,
+  offeredPicker,
   pickAfterFillSave,
   type FillClickEvent,
   type FillQualityPick,
@@ -325,6 +326,8 @@ export function GridView({ view, cameras, streams }: GridViewProps): JSX.Element
   const activeAudio = useAudioStore((state) => state.active)
   const volume = useAudioStore((state) => state.volume)
   const viewId = view.id
+  // DEV-2/3: a View this device may not change offers no choice that would be saved (`offeredPicker`).
+  const mayEdit = useMayEditView(viewId)
   // After the slots are drawn, a source no longer heard — or not the filled slot — is dropped.
   useLayoutEffect(() => {
     audioActions.syncSlots(viewId, slots, filledKey)
@@ -488,6 +491,7 @@ export function GridView({ view, cameras, streams }: GridViewProps): JSX.Element
               >
                 <SlotContent
                   slot={slot}
+                  mayEdit={mayEdit}
                   showNames={view.showNames}
                   autoHideMs={autoHideMs}
                   filled={filled}
@@ -543,6 +547,7 @@ function slotStyle(rect: Rect): {
 
 function SlotContent({
   slot,
+  mayEdit,
   showNames,
   autoHideMs,
   filled,
@@ -560,6 +565,8 @@ function SlotContent({
   onStreamAudio,
 }: {
   readonly slot: GridSlot
+  /** This device may change the View (DEV-2/3). */
+  readonly mayEdit: boolean
   /** VIEW-8: the View's `showNames`. */
   readonly showNames: boolean
   readonly autoHideMs: number
@@ -590,6 +597,12 @@ function SlotContent({
       // served for it, RTSP-3) and fit. A change of `quality` is the player's seamless swap
       // (FILL-2, QUAL-6); the picker's colour shows it (QUAL-7).
       const fill = filledQuality(slot.fillQuality, fillPick, slot.availability)
+      const picker = offeredPicker(
+        mayEdit,
+        filled,
+        slot.qualityChoice?.inherited ?? null,
+        filled && fill.canSave,
+      )
       return (
         <Cell
           slotKey={slot.key}
@@ -604,8 +617,8 @@ function SlotContent({
           onClickEvent={onCellClick}
           onBack={onBack}
           cellQuality={slot.qualityChoice?.override ?? null}
-          inheritedQuality={slot.qualityChoice?.inherited ?? null}
-          canSaveFillQuality={filled && fill.canSave}
+          inheritedQuality={picker.inherited}
+          canSaveFillQuality={picker.canSave}
           availability={slot.availability}
           onQualityChange={onQualityChange}
           onFillQualityPick={onFillQualityPick}

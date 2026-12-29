@@ -1,4 +1,4 @@
-// P2.1: the listener-ownership decision (src/main/streams/ownership.ts) — SPEC §5.3.
+// P2.1: the listener-ownership decision (src/core/streams/ownership.ts) — SPEC §5.3.
 //
 // This is the check that stands between the free-port race and handing another local process the
 // go2rtc credentials and the camera video, so every branch of `decideOwnership` is asserted, not
@@ -10,7 +10,7 @@ import {
   parseLsofPids,
   parseNetstatListenPids,
   type OwnershipFacts,
-} from '../../src/main/streams/ownership'
+} from '../../src/core/streams/ownership'
 
 describe('parseLsofPids', () => {
   it('reads the p<pid> lines of lsof -Fp and ignores the rest', () => {

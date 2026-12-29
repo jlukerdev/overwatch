@@ -13,10 +13,11 @@
 //
 // **What this element does not decide.** When to attach, when to reconnect, when a stream counts as
 // frozen and what the viewer is told are all `playerMachine.ts`'s business. This element reports
-// four things to the machine — first frame, socket closed, codec unsupported, go2rtc refused the
-// stream — plus, for the audio rules, whether the accepted mime carries an audio track, and
-// exposes a sample for the stall detector and the first-frame timeout. That split is what keeps
-// the untestable half (no jsdom, no MSE in the test environment) as small as it is.
+// five things to the machine — first frame, socket closed, codec unsupported, go2rtc refused the
+// stream, the browser refused to play — plus, for the audio rules, whether the accepted mime carries
+// an audio track and whether the browser refused the sound, and exposes a sample for the stall
+// detector and the first-frame timeout. That split is what keeps the untestable half (no jsdom, no
+// MSE in the test environment) as small as it is.
 //
 // **Isolation (SPEC §5.3).** The only stream input is `start(wsUrl)`, and `wsUrl` is
 // `StreamHandle.wsUrl` passed through verbatim: never built from a port and a name here, because
@@ -27,10 +28,17 @@ import {
   catchUpRate,
   isCodecMismatchError,
   isCodecPlayable,
+  isWebKit,
   mimeHasAudio,
   MSE_KEEP_SECONDS,
-  resyncTime,
+  offeredCodecs,
+  pickMediaSource,
+  playheadTarget,
+  type MediaRange,
+  type MediaSourceScope,
+  steppedCatchUpRate,
 } from './mseBuffer'
+import { playRefusal, replayStep, RETURN_DATA_MS } from './playerTiming'
 import { VideoRTC } from './vendor/video-rtc.js'
 
 /** What the element tells its controller. Set once, right after the element is created. */
@@ -40,7 +48,7 @@ export interface MsePlayerHooks {
   /** The WebSocket closed on its own (go2rtc gone, a decode error, the network). Never on teardown. */
   readonly onSocketClosed: () => void
   /**
-   * SPEC R7: go2rtc offered a mime this build of Chromium cannot decode. `''` when there is no mime
+   * SPEC R7: go2rtc offered a mime this browser cannot decode. `''` when there is no mime
    * to name: this build had no codec to offer, or go2rtc refused the handshake because none of the
    * offered codecs matches what the camera sends (`mseBuffer.isCodecMismatchError`).
    */
@@ -59,6 +67,10 @@ export interface MsePlayerHooks {
    * Only the boolean leaves; the mime names codecs, nothing else.
    */
   readonly onAudioTrack: (hasAudio: boolean) => void
+  /** The browser refuses to start the video until the user taps, or (`false`) no longer does. */
+  readonly onPlayBlocked: (blocked: boolean) => void
+  /** WebKit allows sound only from a press: this layer was unmuted without one and plays muted. */
+  readonly onAudioBlocked: () => void
 }
 
 /** What the stall detector needs from one element (see `playerTiming.stallStep`). */
@@ -67,6 +79,8 @@ export interface MsePlayerSample {
   readonly streaming: boolean
   /** Whether the first frame has been reported (`playerTiming.paintWindowStep`). */
   readonly painted: boolean
+  /** The browser is waiting for a tap (`MsePlayerHooks.onPlayBlocked`). */
+  readonly blocked: boolean
 }
 
 /** Custom element name. Namespaced `vp-` so it cannot collide with go2rtc's own `video-rtc`. */
@@ -90,6 +104,15 @@ export class MsePlayer extends VideoRTC {
    */
   private stopped = false
   private torn = false
+  /** The browser refused a muted `play()`: only a tap starts it ({@link playIfBlocked}). */
+  private playBlocked = false
+  /** It refused sound; unmuting waits until the caller has muted this layer once. */
+  private audioBlocked = false
+  /** When unexpected pauses were answered (`playerTiming.replayStep`). */
+  private replays: readonly number[] = []
+  /** Pieces of video received, for {@link resume}. */
+  private chunks = 0
+  private returnTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor() {
     super()
@@ -126,7 +149,56 @@ export class MsePlayer extends VideoRTC {
 
   /** `muted` prop / the swap's audio rule: a layer that is not the visible one is always muted. */
   setMuted(muted: boolean): void {
-    if (this.video !== null) this.video.muted = muted
+    if (muted) this.audioBlocked = false
+    if (this.video !== null) this.video.muted = muted || this.audioBlocked
+  }
+
+  /**
+   * The page is on screen again. iPadOS pauses the videos of a hidden page and cuts its connections,
+   * often without a close event, so this plays again and gives up on a socket that stays silent.
+   * Nothing happens to a stream that kept running.
+   */
+  resume(): void {
+    const video = this.video
+    if (video === null || this.stopped || this.torn) return
+    if (video.paused) this.play()
+    this.clearReturnTimer()
+    if (this.wsState !== WebSocket.OPEN || this.chunks === 0) return
+    const before = this.chunks
+    this.returnTimer = setTimeout(() => {
+      this.returnTimer = null
+      if (this.chunks !== before || document.hidden) return
+      // Not waiting for the close event: closing a dead connection can take a minute.
+      this.ws?.close()
+      this.onclose()
+    }, RETURN_DATA_MS)
+  }
+
+  /** Called inside a press, when the browser lets a video start. */
+  playIfBlocked(): void {
+    if (this.playBlocked && !this.stopped && !this.torn) this.play()
+  }
+
+  /** Upstream's `play()`, telling a refusal apart from an interrupted load (`playRefusal`). */
+  override play(): void {
+    const video = this.video
+    if (video === null || this.torn) return
+    const muted = video.muted
+    video.play().then(
+      () => {
+        this.setPlayBlocked(false)
+      },
+      (error: unknown) => {
+        if (this.torn || this.stopped) return
+        const refusal = playRefusal(error instanceof Error ? error.name : '', muted)
+        if (refusal === 'blocked') this.setPlayBlocked(true)
+        if (refusal !== 'mute') return
+        this.audioBlocked = true
+        video.muted = true
+        this.play()
+        this.hooks?.onAudioBlocked()
+      },
+    )
   }
 
   /**
@@ -146,6 +218,7 @@ export class MsePlayer extends VideoRTC {
    */
   stopStream(): void {
     this.stopped = true
+    this.clearReturnTimer()
     this.wsState = WebSocket.CLOSED
     if (this.reconnectTID !== 0) {
       clearTimeout(this.reconnectTID)
@@ -192,29 +265,56 @@ export class MsePlayer extends VideoRTC {
   sample(): MsePlayerSample {
     const video = this.video
     if (video === null || this.torn) {
-      return { currentTime: 0, streaming: false, painted: this.firstFrameReported }
+      return {
+        currentTime: 0,
+        streaming: false,
+        painted: this.firstFrameReported,
+        blocked: false,
+      }
     }
     return {
       painted: this.firstFrameReported,
+      blocked: this.playBlocked,
       currentTime: video.currentTime,
-      // A frame has been seen, the socket is open and nothing paused the element: anything else is
-      // idle, not stalled, and calling it stalled would make every cell reattach on mount.
-      streaming: this.firstFrameReported && this.wsState === WebSocket.OPEN && !video.paused,
+      // A frame has been seen and the socket is open: anything else is idle, not stalled, and calling
+      // it stalled would make every cell reattach on mount. A pause is idle only while hidden, where
+      // iPadOS makes it; on screen it is a frozen picture like any other.
+      streaming:
+        this.firstFrameReported &&
+        this.wsState === WebSocket.OPEN &&
+        !(video.paused && document.hidden),
     }
   }
 
   override oninit(): void {
     super.oninit()
+    this.CODECS = offeredCodecs(this.CODECS, window)
     const video = this.requireVideo()
     // A camera wall has no scrub bar, no download menu and no PiP button; the overlay is P3's.
     video.controls = false
     video.disablePictureInPicture = true
-    // Muted until the machine says otherwise: an unmuted autoplay is blocked by Chromium, and
-    // upstream's `play()` would then mute it anyway. The visible layer's `muted` comes from the
+    // Muted until the machine says otherwise: browsers block an unmuted autoplay, and
+    // `play()` would then mute it anyway. The visible layer's `muted` comes from the
     // prop right after attach (AUD-1/2: the single-active-audio policy is state/audioStore.ts; a
-    // click's unmute is a user gesture, so Chromium lets it play).
+    // click's unmute is a user gesture, so the browser lets it play).
     video.muted = true
     this.watchFirstFrame(video)
+    // Nothing here pauses a running stream: WebKit does, for an unmute it did not allow (`play()` then
+    // says so) or an interruption such as a call.
+    video.addEventListener('pause', () => {
+      if (this.stopped || this.torn || !this.isConnected || document.hidden) return
+      if (!video.paused) return
+      const step = replayStep(this.replays, performance.now())
+      this.replays = step.replays
+      if (step.play) this.play()
+    })
+  }
+
+  /** Upstream starts no mode at all in a browser with neither kind of media source. */
+  override onopen(): string[] {
+    const modes = super.onopen()
+    if (modes.length === 0) this.hooks?.onCodecUnsupported('')
+    return modes
   }
 
   /**
@@ -257,12 +357,23 @@ export class MsePlayer extends VideoRTC {
    *
    * The rest is upstream's loop, deliberately unchanged: a 2 MB staging buffer for frames that
    * arrive mid-update, the 5 s resync, and the gap-proportional `playbackRate` that holds ~1 s of
-   * buffer (NFR-5). The `ManagedMediaSource` branch is dropped — that is Safari 17+, and this app is
-   * Chromium only.
+   * buffer (NFR-5). A `ManagedMediaSource` (iPhone, `pickMediaSource`) goes through the same loop; it
+   * may also remove media by itself, which `playheadTarget` steps over. WebKit gets the rate in
+   * steps (`steppedCatchUpRate`).
    */
   override onmse(): void {
     const video = this.requireVideo()
-    const mediaSource = new MediaSource()
+    const picked = pickMediaSource(window as unknown as MediaSourceScope<typeof MediaSource>)
+    if (picked === null) {
+      this.hooks?.onCodecUnsupported('')
+      return
+    }
+    const Source = picked.source
+    const webKit = isWebKit(window)
+    const isSupported = (type: string): boolean => Source.isTypeSupported(type)
+    const mediaSource = new Source()
+    // Without this a managed source never opens: WebKit wants an AirPlay alternative otherwise.
+    if (picked.managed) video.disableRemotePlayback = true
 
     mediaSource.addEventListener(
       'sourceopen',
@@ -270,7 +381,7 @@ export class MsePlayer extends VideoRTC {
         // The element has the source now, so the URL has done its job (upstream revokes it here
         // too). Teardown revokes it again for the case where `sourceopen` never fires.
         this.revokeObjectUrl()
-        const offered = this.codecs((type) => MediaSource.isTypeSupported(type))
+        const offered = this.codecs(isSupported)
         // Nothing this build can decode to offer: go2rtc would answer an error we would have to
         // guess at, so call it what it is (SPEC R7) rather than waiting for a black cell.
         if (offered === '') {
@@ -314,7 +425,7 @@ export class MsePlayer extends VideoRTC {
       // SPEC R7: ask before appending. `addSourceBuffer` on an undecodable mime throws a
       // `NotSupportedError` that upstream swallows into a console line, which is the black cell the
       // spec says to replace with a state. H.265 on a machine without HEVC is the live case (R1).
-      if (!isCodecPlayable(mime, (type) => MediaSource.isTypeSupported(type))) {
+      if (!isCodecPlayable(mime, isSupported)) {
         this.hooks?.onCodecUnsupported(mime)
         return
       }
@@ -358,12 +469,18 @@ export class MsePlayer extends VideoRTC {
           }
         }
 
-        const seek = resyncTime(video.currentTime, end)
+        const seek = playheadTarget(video.currentTime, mediaRanges(buffered))
         if (seek !== null) video.currentTime = seek
-        video.playbackRate = catchUpRate(video.currentTime, end)
+        if (webKit) {
+          const rate = steppedCatchUpRate(end - video.currentTime, video.playbackRate)
+          if (rate !== video.playbackRate) video.playbackRate = rate
+        } else {
+          video.playbackRate = catchUpRate(video.currentTime, end)
+        }
       })
 
       this.ondata = (data: ArrayBuffer): void => {
+        this.chunks += 1
         if (sourceBuffer.updating || stagedBytes > 0) {
           const chunk = new Uint8Array(data)
           // Upstream writes into the staging buffer unchecked; a stall long enough to overflow it
@@ -387,9 +504,9 @@ export class MsePlayer extends VideoRTC {
    * Reports the first painted frame — the moment the machine swaps this layer in (QUAL-6).
    *
    * `requestVideoFrameCallback` is the only honest answer to "has a frame been painted"; `playing`
-   * fires when the element starts advancing, which can precede the first composited frame. It is a
-   * Chromium API (and this app is Chromium only), so `playing` is kept as a fallback rather than a
-   * branch nobody would notice missing.
+   * fires when the element starts advancing, which can precede the first composited frame, so it is
+   * only the fallback. A frame of a paused video does not count: WebKit draws one for a video it
+   * refuses to start, and that still would pass for a live picture.
    */
   private watchFirstFrame(video: HTMLVideoElement): void {
     const report = (): void => {
@@ -399,7 +516,8 @@ export class MsePlayer extends VideoRTC {
     }
     if (typeof video.requestVideoFrameCallback === 'function') {
       video.requestVideoFrameCallback(() => {
-        report()
+        if (video.paused) this.watchFirstFrame(video)
+        else report()
       })
       return
     }
@@ -418,6 +536,17 @@ export class MsePlayer extends VideoRTC {
     this.hooks?.onStreamError()
   }
 
+  private setPlayBlocked(blocked: boolean): void {
+    if (this.torn || this.playBlocked === blocked) return
+    this.playBlocked = blocked
+    this.hooks?.onPlayBlocked(blocked)
+  }
+
+  private clearReturnTimer(): void {
+    if (this.returnTimer !== null) clearTimeout(this.returnTimer)
+    this.returnTimer = null
+  }
+
   private revokeObjectUrl(): void {
     if (this.objectUrl === null) return
     URL.revokeObjectURL(this.objectUrl)
@@ -430,6 +559,13 @@ export class MsePlayer extends VideoRTC {
     if (video === null) throw new Error('MsePlayer used before its <video> was created')
     return video
   }
+}
+
+function mediaRanges(buffered: TimeRanges): MediaRange[] {
+  return Array.from({ length: buffered.length }, (_, index) => ({
+    start: buffered.start(index),
+    end: buffered.end(index),
+  }))
 }
 
 /** Registers the element once. Safe to call per player: a second `define` would throw. */

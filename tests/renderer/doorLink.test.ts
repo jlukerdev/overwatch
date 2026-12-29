@@ -6,7 +6,8 @@
 // ref (`<id>:package`) using its doorbell's link; no door for an unlinked camera (or a prototype
 // key); the control only for a linked camera that is connected and streaming; and the watch only
 // while Access is on and some camera of the active View — anywhere in a cell's list — has a link.
-import { describe, expect, it } from 'vitest'
+import { SettingsSchema } from '@shared/models'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   accessActive,
   doorForCell,
@@ -144,5 +145,17 @@ describe('accessActive (MODE-3/4, RTSP-4)', () => {
   it('is off before settings load', () => {
     expect(accessActive(null)).toBe(false)
     expect(accessActive(undefined)).toBe(false)
+  })
+})
+
+describe('accessActive on an OverWatch Server', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it.each(['editor', 'viewer'])('is on for a device with the role %s (DEV-5)', (role) => {
+    const settings = SettingsSchema.parse({ console: { host: '', accessEnabled: true } })
+    vi.stubGlobal('window', { viewProtectServer: { role } })
+    expect(accessActive(settings)).toBe(true)
   })
 })

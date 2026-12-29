@@ -58,8 +58,8 @@ import {
   AccessLockRuleResponseSchema,
   AccessLockRuleSchema,
   AccessUnlockResponseSchema,
-} from '../../src/main/access/types.ts'
-import type { AccessDoor } from '../../src/main/access/types.ts'
+} from '../../src/core/access/types.ts'
+import type { AccessDoor } from '../../src/core/access/types.ts'
 import {
   CONSOLE_DOOR_KEYS,
   accessPinFileName,

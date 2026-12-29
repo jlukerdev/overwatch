@@ -48,7 +48,7 @@ spike also records WebSocket frames as event and field names only (in its summar
 fixture.
 
 `tests/unit/accessTypes.test.ts` checks every file against the zod schemas in
-`src/main/access/types.ts`, and fails if a JSON file is added here without a check.
+`src/core/access/types.ts`, and fails if a JSON file is added here without a check.
 
 ## Sanitization
 

@@ -11,7 +11,7 @@ import {
   PROTECT_RATE_LIMIT,
   PROTECT_RATE_WINDOW_MS,
   createRateLimiter,
-} from '../../src/main/net/rateLimiter'
+} from '../../src/core/net/rateLimiter'
 
 /** Lets the microtask queue drain so awaited continuations run before the next assertion. */
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))

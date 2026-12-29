@@ -1,4 +1,4 @@
-// P1.4 (DOOR-0/1/2/3/4, R3): the UniFi Access client in src/main/access/client.ts.
+// P1.4 (DOOR-0/1/2/3/4, R3): the UniFi Access client in src/core/access/client.ts.
 //
 // The shapes are from Ubiquiti's official Access API reference
 // (docs/reference/access-endpoints-v4.2.16.md) but nothing has run against a console yet (OS-1), so
@@ -32,16 +32,16 @@ import {
   isAccessApiUnavailable,
   toDoor,
   unexpectedPositionValue,
-} from '../../src/main/access/client'
-import type { AccessClient, AccessClientOptions } from '../../src/main/access/client'
-import { ACCESS_ERROR_CODES, AccessDoorSchema } from '../../src/main/access/types'
-import type { AccessLockRuleSetType } from '../../src/main/access/types'
-import { accessEndpoint } from '../../src/main/console/endpoints'
-import { PinMismatchError, PinRequiredError, createPinnedAgent } from '../../src/main/tls/pinning'
+} from '../../src/core/access/client'
+import type { AccessClient, AccessClientOptions } from '../../src/core/access/client'
+import { ACCESS_ERROR_CODES, AccessDoorSchema } from '../../src/core/access/types'
+import type { AccessLockRuleSetType } from '../../src/core/access/types'
+import { accessEndpoint } from '../../src/core/console/endpoints'
+import { PinMismatchError, PinRequiredError, createPinnedAgent } from '../../src/core/tls/pinning'
 import { MOCK_HEADER, createAccessMock } from '../../scripts/mock-access/app.ts'
 import type { AccessMock, MockRequest } from '../../scripts/mock-access/app.ts'
 import { DEFAULT_UNLOCK_MS, SEED_DOORS } from '../../scripts/mock-access/doors.ts'
-import type { ConsoleEndpoint } from '../../src/main/console/endpoints'
+import type { ConsoleEndpoint } from '../../src/core/console/endpoints'
 import type { Door } from '@shared/models'
 import consoleDoors from '../fixtures/access/doors.json'
 

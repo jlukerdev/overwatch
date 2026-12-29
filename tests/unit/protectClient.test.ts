@@ -1,4 +1,4 @@
-// P1.3: the Protect Integration API REST client (src/main/protect/client.ts).
+// P1.3: the Protect Integration API REST client (src/core/protect/client.ts).
 //
 // Everything here runs on an injected `fetch` and an injected clock, so no test touches a network,
 // a timer or a real console: the rate limiter gets the fake clock's `now`/`sleep` (its own unit
@@ -10,20 +10,20 @@
 import { Agent, Headers, Response, type Dispatcher } from 'undici'
 import { describe, expect, it, vi } from 'vitest'
 import { ConsoleConfigSchema, type Camera } from '../../src/shared/models'
-import { protectEndpoint } from '../../src/main/console/endpoints'
+import { protectEndpoint } from '../../src/core/console/endpoints'
 import {
   DEFAULT_MIN_GAP_MS,
   createRateLimiter,
   type RateLimiter,
-} from '../../src/main/net/rateLimiter'
-import { ProtectApiError } from '../../src/main/protect/errors'
-import { PinMismatchError, PinRequiredError } from '../../src/main/tls/pinning'
+} from '../../src/core/net/rateLimiter'
+import { ProtectApiError } from '../../src/core/protect/errors'
+import { PinMismatchError, PinRequiredError } from '../../src/core/tls/pinning'
 import {
   createProtectClient,
   toCamera,
   type ProtectClient,
   type ProtectClientOptions,
-} from '../../src/main/protect/client'
+} from '../../src/core/protect/client'
 import camerasFixture from '../fixtures/protect/cameras.json'
 import metaInfoFixture from '../fixtures/protect/meta-info.json'
 import rtspsGetFixture from '../fixtures/protect/rtsps-stream.get.json'

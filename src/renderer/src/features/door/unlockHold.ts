@@ -26,6 +26,7 @@
 //
 // **Identity is meaningful.** An event that changes nothing returns the very same state object.
 import type { IpcResult, UnlockResult } from '@shared/ipc'
+import type { ToastInput } from '../../state/toastStore'
 
 /** DOOR-3: how long the pointer must be held on the button before the unlock is sent. */
 export const HOLD_MS = 1000
@@ -82,8 +83,11 @@ export function unlockSuccessMessage(cameraName: string): string {
  * 2026-11-18): the request may have reached the console, so the door may be open. A warning, and it
  * asks for a look before another press — a second press is a second door release.
  */
-export function unlockUnknownMessage(cameraName: string): string {
-  return `No answer from Access. The door for ${cameraName} may have unlocked — check before trying again.`
+export function unlockUnknownMessage(
+  cameraName: string,
+  from: 'Access' | 'OverWatch' = 'Access',
+): string {
+  return `No answer from ${from}. The door for ${cameraName} may have unlocked — check before trying again.`
 }
 
 /** The hold's `result` event for main's answer: `ok` only for a confirmed unlock. */
@@ -91,6 +95,19 @@ export function unlockResultEvent(
   result: IpcResult<UnlockResult>,
 ): Extract<UnlockHoldEvent, { type: 'result' }> {
   return { type: 'result', ok: result.ok && result.value.outcome === 'unlocked' }
+}
+
+/** The toast for main's answer. `cameraName` is the cell's, for when there is no result to read. */
+export function unlockToast(result: IpcResult<UnlockResult>, cameraName: string): ToastInput {
+  if (result.ok) {
+    return result.value.outcome === 'unknown'
+      ? { tone: 'warning', message: unlockUnknownMessage(result.value.cameraName) }
+      : { tone: 'success', message: unlockSuccessMessage(result.value.cameraName) }
+  }
+  const { kind, message } = result.error
+  return kind === 'outcome-unknown'
+    ? { tone: 'warning', message: unlockUnknownMessage(cameraName, 'OverWatch') }
+    : { tone: 'error', message: unlockFailureMessage(cameraName, message) }
 }
 
 /** The toast after a failed unlock: the camera the cell shows, then main's safe reason. */

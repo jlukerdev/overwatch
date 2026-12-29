@@ -216,8 +216,14 @@ export function cameraListNotice(cameras: readonly Camera[], links: DoorLinks): 
  * The extra sentence under a door list that cannot be read, saying where the fix is — or `null`
  * when Settings cannot fix it and the error's own message is all there is to say (a console that
  * is down). Every fix it names is in Settings, which the screen offers a button to.
+ * A View-only device cannot open the settings, so it is only told who can (DEV-2).
  */
-export function doorsErrorHint(error: IpcError): string | null {
+export function doorsErrorHint(error: IpcError, editor = true): string | null {
+  const hint = settingsHint(error)
+  return hint === null || editor ? hint : 'An Editor device can fix this in Settings.'
+}
+
+function settingsHint(error: IpcError): string | null {
   switch (error.kind) {
     case 'pin-required':
       return 'Accept the Access certificate in Settings.'

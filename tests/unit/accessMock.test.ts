@@ -21,8 +21,8 @@ import {
   AccessOkResponseSchema,
   AccessRemoteUnlockDataSchema,
   AccessUnlockResponseSchema,
-} from '../../src/main/access/types'
-import { createPinnedAgent } from '../../src/main/tls/pinning'
+} from '../../src/core/access/types'
+import { createPinnedAgent } from '../../src/core/tls/pinning'
 import {
   MOCK_FAILURE_CODE,
   MOCK_HEADER,

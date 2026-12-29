@@ -7,6 +7,10 @@
 //   icon.png   1024 x 1024 (electron-builder's source and the window icon)
 //   icon.icns  macOS, built by `iconutil` (macOS only) from a temporary .iconset
 //   icon.ico   Windows, 16/24/32/48/64/128/256 px PNG entries in a hand-built ICO container
+// and for the web app, in src/web/public/icons:
+//   icon-192.png, icon-512.png   the manifest's icons
+//   apple-touch-icon.png         180 px, the tile alone filling the square: iOS rounds the corners
+//                                itself and paints anything transparent black
 //
 // There is no SVG rasteriser in the toolchain, so the script re-runs itself under Electron: a
 // hidden window draws the SVG onto a canvas at each exact pixel size (Chromium rasterises the
@@ -24,9 +28,14 @@ const execFileAsync = promisify(execFile)
 const SELF = fileURLToPath(import.meta.url)
 const ICONS_DIR = join(dirname(SELF), '..', 'resources', 'icons')
 const SVG_PATH = join(ICONS_DIR, 'icon.svg')
+const WEB_ICONS_DIR = join(dirname(SELF), '..', 'src', 'web', 'public', 'icons')
 
 /** Every pixel size any output needs. */
-const SIZES = [16, 24, 32, 48, 64, 128, 256, 512, 1024]
+const SIZES = [16, 24, 32, 48, 64, 128, 192, 256, 512, 1024]
+const WEB_SIZES = [192, 512]
+const TOUCH_SIZE = 180
+/** The full-bleed render's file, beside the `<size>.png` ones. */
+const TOUCH_FILE = 'touch.png'
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
 /** macOS .iconset entries: [file name, pixel size]. */
 const ICONSET: [string, number][] = [
@@ -48,6 +57,17 @@ const RENDER_DIR_ENV = 'VP_GEN_ICONS_OUT'
 // ---------------------------------------------------------------------------------------------
 // Electron side: rasterise.
 
+/** icon.svg cropped to its tile, with square corners and no border. */
+function fullBleed(svg: string): string {
+  const swap = (text: string, from: string, to: string): string => {
+    if (!text.includes(from)) throw new Error(`icon.svg has no ${from}: update fullBleed()`)
+    return text.replaceAll(from, to)
+  }
+  let out = swap(svg, 'viewBox="0 0 1024 1024"', 'viewBox="100 100 824 824"')
+  out = swap(out, 'rx="185"', 'rx="0"')
+  return swap(out, 'rx="179" fill="none"', 'rx="179" display="none" fill="none"')
+}
+
 async function renderInElectron(outDir: string): Promise<void> {
   const { app, BrowserWindow } = await import('electron')
   app.disableHardwareAcceleration()
@@ -59,29 +79,38 @@ async function renderInElectron(outDir: string): Promise<void> {
   try {
     await win.loadURL('about:blank')
     const svg = await readFile(SVG_PATH, 'utf8')
-    const svgUrl = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`
+    const url = (text: string): string =>
+      `data:image/svg+xml;base64,${Buffer.from(text).toString('base64')}`
     const script = `(async () => {
-      const img = new Image()
-      img.src = ${JSON.stringify(svgUrl)}
-      // Rejects for invalid XML, e.g. a "--" inside an SVG comment.
-      try { await img.decode() } catch (e) { throw new Error('icon.svg does not decode: ' + String(e)) }
-      const out = {}
-      for (const size of ${JSON.stringify(SIZES)}) {
+      const load = async (src) => {
+        const img = new Image()
+        img.src = src
+        // Rejects for invalid XML, e.g. a "--" inside an SVG comment.
+        try { await img.decode() } catch (e) { throw new Error('icon.svg does not decode: ' + String(e)) }
+        return img
+      }
+      const draw = (img, size) => {
         const canvas = document.createElement('canvas')
         canvas.width = size
         canvas.height = size
         const ctx = canvas.getContext('2d')
         ctx.imageSmoothingQuality = 'high'
         ctx.drawImage(img, 0, 0, size, size)
-        out[size] = canvas.toDataURL('image/png').split(',')[1]
+        const data = ctx.getImageData(0, 0, size, size).data
+        const opaque = data.every((value, i) => i % 4 !== 3 || value === 255)
+        return { png: canvas.toDataURL('image/png').split(',')[1], opaque }
       }
+      const icon = await load(${JSON.stringify(url(svg))})
+      const out = {}
+      for (const size of ${JSON.stringify(SIZES)}) out[size + '.png'] = draw(icon, size).png
+      const touch = draw(await load(${JSON.stringify(url(fullBleed(svg)))}), ${String(TOUCH_SIZE)})
+      if (!touch.opaque) throw new Error('the touch icon has transparent pixels')
+      out[${JSON.stringify(TOUCH_FILE)}] = touch.png
       return out
     })()`
     const pngs = (await win.webContents.executeJavaScript(script)) as Record<string, string>
-    for (const size of SIZES) {
-      const b64 = pngs[String(size)]
-      if (b64 === undefined) throw new Error(`no ${String(size)} px render`)
-      await writeFile(join(outDir, `${String(size)}.png`), Buffer.from(b64, 'base64'))
+    for (const [name, b64] of Object.entries(pngs)) {
+      await writeFile(join(outDir, name), Buffer.from(b64, 'base64'))
     }
   } finally {
     win.destroy()
@@ -163,6 +192,17 @@ async function main(): Promise<void> {
 
     await writeFile(join(ICONS_DIR, 'icon.ico'), buildIco(ICO_SIZES.map(get)))
     console.log('wrote resources/icons/icon.ico')
+
+    await mkdir(WEB_ICONS_DIR, { recursive: true })
+    for (const size of WEB_SIZES) {
+      await writeFile(join(WEB_ICONS_DIR, `icon-${String(size)}.png`), get(size))
+    }
+    const touch = await readFile(join(rendered, TOUCH_FILE))
+    if (pngSize(touch).some((side) => side !== TOUCH_SIZE)) {
+      throw new Error(`the touch icon is not ${String(TOUCH_SIZE)} px`)
+    }
+    await writeFile(join(WEB_ICONS_DIR, 'apple-touch-icon.png'), touch)
+    console.log('wrote src/web/public/icons')
 
     if (process.platform === 'darwin') {
       const iconset = join(work, 'icon.iconset')

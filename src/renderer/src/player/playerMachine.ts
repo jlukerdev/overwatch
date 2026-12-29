@@ -5,7 +5,7 @@
 // attach a player element, close a socket, drop an element). Nothing in this module touches the DOM,
 // the bridge or a timer, which is why all of it is tested — the project has no jsdom and no
 // testing-library (vitest.config.mts, CLAUDE.md), so a lifecycle rule that lived in a `useEffect`
-// would be a rule no test could reach, and this is a lifecycle with seven ways to go wrong:
+// would be a rule no test could reach, and this is a lifecycle with eight ways to go wrong:
 //
 //  1. **The seamless swap (QUAL-6, same mechanism as FILL-2).** There are two layers, `current` and
 //     `incoming`. `current` is what the viewer sees; `incoming` is attached, hidden and muted. The
@@ -51,6 +51,9 @@
 //     or its network changed — forgets the backoff and retries at once instead of waiting out up to
 //     15 s, but only for a player that is waiting to retry: a healthy one is left to its own stall
 //     detector, and a frozen frame from before the sleep is dropped rather than kept (`onRecover`).
+//  8. **The browser may refuse to start a video by itself** (Low Power Mode on an iPhone or iPad). Not
+//     a failure: the layer is ready and waits for a tap, and says so. A frozen `current` is dropped
+//     for it, because that message is the only way forward.
 import type { Camera, IpcError, IpcResult } from '@shared/ipc'
 import type { StreamQuality } from '@shared/quality'
 import { isHandleCurrent, type StreamHandle, type StreamRuntime } from '@shared/streams'
@@ -98,7 +101,7 @@ export type PlayerPlaceholder =
   | { readonly kind: 'connecting' }
   /** The local go2rtc gateway is not up (`gateway-down`, or a `down` runtime push). Always retrying. */
   | { readonly kind: 'gateway-down' }
-  /** SPEC R7: go2rtc offered a mime this build of Chromium cannot decode. `mime` is for the title. */
+  /** SPEC R7: go2rtc offered a mime this browser cannot decode. `mime` is for the title. */
   | { readonly kind: 'codec-unsupported'; readonly mime: string }
   /** Anything else `ensureStream` answered. Carries main's own one-sentence message. */
   | { readonly kind: 'stream-error'; readonly error: IpcError }
@@ -108,6 +111,8 @@ export type PlayerPlaceholder =
    * strings can contain the source URL, and the renderer must never show one (CON-2, NFR-9).
    */
   | { readonly kind: 'stream-failed' }
+  /** Rule 8: the browser starts no video until the user taps. */
+  | { readonly kind: 'tap-to-play' }
 
 /** One line for the cell. Short enough for a 3×3 cell, specific enough to act on. */
 export function placeholderText(placeholder: PlayerPlaceholder): string {
@@ -126,6 +131,8 @@ export function placeholderText(placeholder: PlayerPlaceholder): string {
       return placeholder.error.message
     case 'stream-failed':
       return 'Stream could not start'
+    case 'tap-to-play':
+      return 'Tap to start video'
   }
 }
 
@@ -149,6 +156,7 @@ export function placeholderTone(placeholder: PlayerPlaceholder): PlaceholderTone
     case 'codec-unsupported':
     case 'stream-error':
     case 'stream-failed':
+    case 'tap-to-play':
       return 'alert'
   }
 }
@@ -222,6 +230,8 @@ export interface PlayerState {
    * or an `ensureStream` failure (whose own message then says more).
    */
   readonly streamFailed: boolean
+  /** Rule 8: the layer whose `play()` the browser refused; means nothing once that layer is gone. */
+  readonly blockedId: number | null
   readonly stopped: boolean
   /** Source of layer ids and request ids. One counter, so no id is ever reused for either. */
   readonly nextId: number
@@ -254,6 +264,8 @@ export type PlayerEvent =
   | { readonly type: 'streamError'; readonly id: number }
   /** No first frame within `FIRST_FRAME_TIMEOUT_MS` of visible time since attach (`paintWindowStep`). */
   | { readonly type: 'firstFrameTimeout'; readonly id: number }
+  /** Rule 8: the browser refused this layer's `play()`, or, with `blocked` false, now allows it. */
+  | { readonly type: 'playBlocked'; readonly id: number; readonly blocked: boolean }
   /**
    * NFR-7 (P6.2): `IPC_EVENTS.recover` — the machine woke from sleep or its network changed. Forget
    * the backoff and retry now if a retry is being waited out (rule 7). A hint: missing it only means
@@ -313,6 +325,7 @@ export function initialPlayerState(input: {
     codecUnsupported: {},
     lastLiveQuality: null,
     streamFailed: false,
+    blockedId: null,
     stopped: false,
     nextId: 1,
   }
@@ -347,6 +360,8 @@ export function playerStep(state: PlayerState, event: PlayerEvent): PlayerStep {
       return onFirstFrameTimeout(state, event.id)
     case 'codecUnsupported':
       return onCodecUnsupported(state, event.id, event.mime)
+    case 'playBlocked':
+      return onPlayBlocked(state, event.id, event.blocked)
     case 'recover':
       return onRecover(state)
     case 'stop':
@@ -601,6 +616,11 @@ function onLayerLost(state: PlayerState, id: number, failedToStart: boolean): Pl
   }
 
   if (state.current !== null && state.current.id === id) {
+    if (state.incoming !== null && state.incoming.id === state.blockedId) {
+      // Rule 8: its replacement is there and waits for a tap, which a frozen picture would hide.
+      commands.push({ type: 'detach', id })
+      return settled({ ...state, current: null }, commands)
+    }
     // Rule 3: close the socket (a stalled one is still open and still buffering) but keep the
     // element and its last frame, and let `needsEnsure` ask for the replacement that will swap in.
     commands.push({ type: 'closeSocket', id })
@@ -626,6 +646,15 @@ function onLayerLost(state: PlayerState, id: number, failedToStart: boolean): Pl
 function onFirstFrameTimeout(state: PlayerState, id: number): PlayerStep {
   if (state.incoming?.id !== id || state.incoming.live) return settled(state)
   return onLayerLost(state, id, true)
+}
+
+/** Rule 8. A `current` that is still moving stays: only its replacement waits for the tap. */
+function onPlayBlocked(state: PlayerState, id: number, blocked: boolean): PlayerStep {
+  if (!blocked) return settled(state.blockedId === id ? { ...state, blockedId: null } : state)
+  if (state.incoming?.id !== id) return settled(state)
+  const next: PlayerState = { ...state, blockedId: id }
+  if (state.current?.stale !== true) return settled(next)
+  return settled({ ...next, current: null }, [{ type: 'detach', id: state.current.id }])
 }
 
 /**
@@ -808,6 +837,9 @@ function placeholderOf(state: PlayerState): PlayerPlaceholder | null {
   if (state.camera === 'connecting') return { kind: 'camera-connecting' }
   if (state.runtime?.state === 'down') return { kind: 'gateway-down' }
   if (state.current !== null) return null
+  if (state.incoming !== null && state.incoming.id === state.blockedId) {
+    return { kind: 'tap-to-play' }
+  }
   // R7: nothing decodable to ask for. Named after the quality that was asked for — a fallback that is
   // still connecting is not this case, it is `connecting` (rule 5).
   if (targetQuality(state) === null) {

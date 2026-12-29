@@ -1,4 +1,4 @@
-// DOOR-6 (P5.5): the door-state monitor (src/main/access/doorStateMonitor.ts).
+// DOOR-6 (P5.5): the door-state monitor (src/core/access/doorStateMonitor.ts).
 //
 // Everything runs on vitest's fake clock (which the monitor's default `Date.now` and `setTimeout`
 // read) against a hand-driven `GET /doors` and a fake notifications socket, so each cadence in the
@@ -6,7 +6,7 @@
 import type { DoorsScreenState } from '@shared/ipc'
 import type { Door, DoorStates } from '@shared/models'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AccessApiError } from '../../src/main/access/client'
+import { AccessApiError } from '../../src/core/access/client'
 import {
   BURST_AFTER_TRIGGER_MS,
   BURST_POLL_MS,
@@ -23,7 +23,7 @@ import {
   type DoorMonitorIntervals,
   type DoorNotificationHandlers,
   type DoorReadResult,
-} from '../../src/main/access/doorStateMonitor'
+} from '../../src/core/access/doorStateMonitor'
 
 function door(id: string, relay: Door['relay'] = 'lock', position: Door['position'] = null): Door {
   return {

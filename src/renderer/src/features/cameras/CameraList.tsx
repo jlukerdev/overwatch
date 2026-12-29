@@ -58,6 +58,7 @@ import {
   thumbnailPlan,
   wantsLoad,
 } from '../../state/camerasStore'
+import { canEdit } from '../../state/access'
 import {
   dispatchThumbnails,
   fetchCamera,
@@ -225,7 +226,7 @@ export function CameraList({ onOpenSettings }: CameraListProps): JSX.Element {
     <section className="cameras">
       {/* QUAL-1's app-wide defaults (P5.7), in every state of the screen: the shared Settings bar,
           at the top above the title row, as the Doors screen's polling. */}
-      {streams === undefined ? null : <StreamsSettings streams={streams} />}
+      {streams === undefined || !canEdit() ? null : <StreamsSettings streams={streams} />}
 
       <header className="cameras__header row">
         <h2 className="cameras__title">Cameras</h2>
@@ -374,6 +375,7 @@ function SetupState({
   protect: EndpointStatus
   onOpenSettings: () => void
 }): JSX.Element {
+  if (!canEdit()) return <NotForViewers title="Not set up yet" />
   return (
     <div className="emptyState cameras__empty">
       <span className="emptyState__icon">
@@ -411,6 +413,9 @@ function EmptyState({
   onOpenSettings: () => void
 }): JSX.Element {
   const connected = phase === 'connected'
+  if (!canEdit()) {
+    return <NotForViewers title={connected ? 'No cameras yet' : 'Not connected'} />
+  }
   return (
     <div className="emptyState cameras__empty">
       <span className="emptyState__icon">{connected ? <CameraIcon /> : <PlugIcon />}</span>
@@ -435,6 +440,21 @@ function EmptyState({
           Open settings
         </button>
       </div>
+    </div>
+  )
+}
+
+/** DEV-2: a View-only device cannot connect or set anything up, so it is only told who can. */
+function NotForViewers({ title }: { title: string }): JSX.Element {
+  return (
+    <div className="emptyState cameras__empty">
+      <span className="emptyState__icon">
+        <CameraIcon />
+      </span>
+      <h3 className="emptyState__title">{title}</h3>
+      <p className="emptyState__hint">
+        Cameras appear here once an Editor device has set up OverWatch.
+      </p>
     </div>
   )
 }
@@ -471,10 +491,12 @@ function Banner({
     <div className={`banner banner--${kind}`} role="status">
       <AlertIcon />
       <span className="banner__text">{children}</span>
-      <button type="button" className="button button--sm" onClick={onOpenSettings}>
-        <GearIcon />
-        Open settings
-      </button>
+      {canEdit() ? (
+        <button type="button" className="button button--sm" onClick={onOpenSettings}>
+          <GearIcon />
+          Open settings
+        </button>
+      ) : null}
     </div>
   )
 }

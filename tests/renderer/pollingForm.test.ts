@@ -14,6 +14,7 @@ import {
   POLLING_HELP,
   POLLING_LABELS,
   pollingCanSave,
+  pollingDraftAfter,
   pollingDraftFrom,
   pollingFieldError,
   pollingInputFrom,
@@ -29,6 +30,17 @@ describe('the draft', () => {
       withoutSocketSec: '3',
       unlockedSec: '2',
       detailsSec: '60',
+    })
+  })
+
+  it('takes in what another device saved, except where something was typed', () => {
+    const draft = { ...pollingDraftFrom(SAVED), detailsSec: '90', unlockedSec: '' }
+    const after = { withSocketSec: 20, withoutSocketSec: 3, unlockedSec: 5, detailsSec: 30 }
+    expect(pollingDraftAfter(draft, SAVED, after)).toEqual({
+      withSocketSec: '20',
+      withoutSocketSec: '3',
+      unlockedSec: '',
+      detailsSec: '90',
     })
   })
 

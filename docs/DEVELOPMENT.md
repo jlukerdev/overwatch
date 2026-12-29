@@ -8,7 +8,7 @@ Notes for working on OverWatch (internal name: View Protect). Coding agents star
 
 ```
 view-protect/
-├─ Dockerfile, docker/        the OverWatch Server image, its compose file and smoke test
+├─ Dockerfile, docker/        the OverWatch Server image, its compose files and smoke test
 ├─ docs/                      spec, architecture, feature tracking (versions/), perf results, API references
 ├─ resources/
 │  ├─ bin/<platform>-<arch>/  go2rtc binaries (gitignored; npm run fetch:go2rtc)
@@ -109,31 +109,35 @@ OVERWATCH_HOSTS=localhost OVERWATCH_KEY_FILE=~/.overwatch-dev/key OVERWATCH_DATA
 
 Open `https://localhost:8443` and enter the setup code from the terminal. The certificate comes from the server's own new authority, so the browser warns until that is trusted.
 
-**In Docker:** in `docker/`, copy `.env.example` to `.env`, set `OVERWATCH_HOSTS` and create the key. The key commands for macOS/Linux and PowerShell, and who must own the file, are at the top of `docker/compose.yml`.
+**In Docker:** `docker/compose.yml` is the file users install from ([SERVER.md](SERVER.md)), so it runs the published image. `docker/compose.build.yml` on top of it builds `overwatch-server:local` from this repo instead. In `docker/`, copy `.env.example` to `.env`, set `OVERWATCH_HOSTS` and create the key. The key commands for macOS/Linux and PowerShell, and who must own the file, are at the top of `docker/compose.yml`.
 
 ```bash
-docker compose up -d --build         # build and start, https on port 443 (OVERWATCH_HTTPS_PORT changes it)
+docker compose -f compose.yml -f compose.build.yml up -d --build    # build and start, https on port 443 (OVERWATCH_HTTPS_PORT changes it)
 docker compose logs                  # the setup code, on first start
 docker compose exec overwatch node /app/server/index.js setup-code    # a new setup code
 docker compose down                  # stop; the data volume stays (adding -v deletes it)
 ```
 
-- **Smoke test.** `docker/smoke-test.sh <image>` starts an image with a throwaway key and volume, checks it (healthy, not root, read-only, refuses an unpaired browser, keeps `/data`, stops in time) and removes everything it made. CI runs it.
+- **Both files for `up`.** `logs`, `exec` and `down` need only `compose.yml`, so they work as above. `docker compose up` without `compose.build.yml` replaces your build with the published image; the data volume is the same one.
+- **Smoke test.** `docker/smoke-test.sh <image>` starts an image with a throwaway key and volume, checks it (healthy, not root, read-only, refuses an unpaired browser, keeps `/data`, stops in time) and removes everything it made. CI runs it on the amd64 build, and a release runs it on the published image on both CPUs.
 - **The other CPU.** `docker buildx build --platform linux/amd64 -t overwatch-server:amd64 .` on an Apple silicon Mac, or `linux/arm64` on a PC. Only the last stage is emulated.
 - **What gets into the image.** `.dockerignore` is an allow list, so a new root file the server build needs must be added there.
-- **Updating Node.** The three `FROM` lines in `Dockerfile` pin one digest; change them together.
+- **Updating Node.** The three `FROM` lines in `Dockerfile` pin one digest; change them together. Dependabot proposes new digests of the same tag; a new Node major is changed by hand, with `.nvmrc`.
 
 ## CI, Releases and Pages
 
 GitHub Actions in `.github/workflows/`:
 
-- **`ci.yml`** runs on every pull request and every push to `main`: `npm ci`, lint, `format:check`, `build` (with the typecheck) and `npm test`, on Ubuntu. The e2e smoke test is not run. In parallel it builds the amd64 server image and runs `docker/smoke-test.sh` on it; nothing is published.
-- **`release.yml`** builds the DMGs and the `.exe` on one `macos-latest` runner with `npm run dist:all`, and the Raspberry Pi `.deb` on an `ubuntu-latest` runner with `npm run dist:linux`, then publishes a GitHub Release with all four and a `SHA256SUMS.txt`.
+- **`ci.yml`** runs on every pull request and every push to `main`: `npm ci`, lint, `format:check`, `build` (with the typecheck) and `npm test`, on Ubuntu. The e2e smoke test is not run. In parallel it builds the amd64 server image and runs `docker/smoke-test.sh` on it; nothing is published from here.
+- **`release.yml`** builds the DMGs and the `.exe` on one `macos-latest` runner with `npm run dist:all`, and the Raspberry Pi `.deb` on an `ubuntu-latest` runner with `npm run dist:linux`, then publishes a GitHub Release with all four, the server's `compose.yml` and `env.example` (`docker/.env.example`, renamed because artifacts skip dotfiles), and a `SHA256SUMS.txt`. It also publishes the server image (below).
   - **Every push to `main`** (and a manual run on `main`) makes a prerelease `v<package.json version>-main.<run number>`, e.g. `v1.0.2-main.14`. Once `v<package.json version>` has been released, main builds take the next patch instead (`v1.0.3-main.15`), so they sort after the stable release. The workflow sets `package.json` to that version on the runner before building, so the installer file names and every in-app version (Settings foot, About) carry it. Prereleases never become the repo's *Latest* release.
   - **A stable release** comes from a pushed tag that equals `v<package.json version>`. After the version's last PR is merged (it sets `package.json`): `git tag v1.0.3 && git push origin v1.0.3`. A tag that does not match `package.json` fails the build.
   - Builds are unsigned, so only the built-in `GITHUB_TOKEN` is used; the release job alone gets `contents: write`.
+  - **The server image** is `ghcr.io/jlukerdev/overwatch-server`, for arm64 and amd64. It is pushed without a tag, then pulled and smoke-tested on a runner of each CPU. Only then does the release job give it its exact version, e.g. `:2.0.0` or `:2.0.1-main.20`, and move the tags people follow: `:2` (the major) and `:latest` for a stable release, `:main` for a prerelease. Re-running an old release does not move them back.
+  - **A 1.x release after 2.0.0** must not become *Latest*, because the server guide downloads `compose.yml` from there. This workflow takes care of that, but a tag on an older commit runs that commit's workflow: afterwards, run `gh release edit v<newest version> --latest`.
+  - **Once, after the first push: make the package public.** GitHub creates a new container package as private, even in a public repo, and until it is public `docker compose pull` fails for everyone else. The owner opens the package's **Package settings**, then **Danger Zone**, **Change visibility**, **Public** ([GitHub's steps](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)). It cannot be made private again.
 - **`pages.yml`** publishes `docs/guide.html`, `docs/brochure.html` and `docs/guide-img/` (nothing else from `docs/`) to <https://jlukerdev.github.io/overwatch/> when one of them changes on `main`. The site root redirects to the brochure. Pages is set to build from GitHub Actions.
-- **`dependabot.yml`** opens weekly grouped updates for npm and for the Actions.
+- **`dependabot.yml`** opens weekly grouped updates for npm and for the Actions, and updates for the server image's Node base image.
 
 ## Protect API types
 

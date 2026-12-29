@@ -38,7 +38,8 @@ export async function readKeyFile(path: string): Promise<string> {
   if (text.length < MIN_KEY_LENGTH) {
     throw new StartupError(
       `The encryption key in ${path} is too short: it needs at least ${String(MIN_KEY_LENGTH)} ` +
-        'characters. Make one with the key command in docs/DEVELOPMENT.md.',
+        'characters. Make one with the key command in ' +
+        'https://github.com/jlukerdev/overwatch/blob/main/docs/SERVER.md',
     )
   }
   return text

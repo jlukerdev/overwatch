@@ -1,16 +1,21 @@
-# Builds the installers and publishes a GitHub Release.
+# Builds the installers and the OverWatch Server image, and publishes a GitHub Release.
 # - Push to main: a prerelease tagged v<package.json version>-main.<run number>, or
 #   v<next patch>-main.<run number> once v<package.json version> is released. The installers'
 #   file names and the in-app version carry the same version: package.json is set to it on the
 #   runner before the build (the renderer's version is fixed at build time, so electron-builder's
 #   extraMetadata alone is not enough). Being a prerelease, it never becomes "Latest".
 # - Push of a v* tag: a stable release. The tag must equal v<package.json version>.
-# The `version` job works the version out once; both build jobs and the release use it.
+# The `version` job works the version out once; every build job and the release use it.
 # The macOS arm64 + x64 DMGs and the Windows x64 NSIS installer build on one Apple silicon runner
 # with `dist:all`, as on a developer Mac (electron-builder.yml, NSIS toolset 1.2.1); that job also
 # runs lint, format check and tests. The Raspberry Pi OS arm64 .deb builds on an x64 Ubuntu runner
 # with `dist:linux` (a cross-build: the app has no native modules, and electron-builder's fpm runs
-# on the x64 host). The release job publishes only when every installer is there.
+# on the x64 host).
+# The server image (arm64 + amd64) goes to ghcr.io/<owner>/overwatch-server without a tag. It is then
+# pulled and smoke-tested on a runner of each CPU, and only the release job tags it: with its exact
+# version, and with the tags people follow: `latest` and the major (`2`) for a stable release, `main` for a prerelease.
+# docker/compose.yml and .env.example (as env.example) are release files, for installing the server.
+# The release job publishes only when every file is there and the image passed on both CPUs.
 # None are code-signed; only GITHUB_TOKEN is needed.
 name: Release
 
@@ -31,6 +36,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      image: ${{ steps.image.outputs.image }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -64,6 +70,12 @@ jobs:
             echo "::error::Releases are built only from main or a v* tag, not $REF."
             exit 1
           fi
+      # Image names are lower case; an owner's name need not be.
+      - name: Name the server image
+        id: image
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: echo "image=ghcr.io/${OWNER,,}/overwatch-server" >> "$GITHUB_OUTPUT"
 
   build:
     needs: version
@@ -124,32 +136,128 @@ jobs:
           if-no-files-found: error
           path: dist/OverWatch-${{ needs.version.outputs.version }}-arm64.deb
 
+  server-image:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Set package.json to the release version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: npm version --no-git-tag-version --allow-same-version "$VERSION"
+      # Only the last stage of the Dockerfile runs on the target CPU, so little is emulated.
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push, by digest only
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          # The checkout, not the action's default of a fresh clone: package.json was changed above.
+          context: .
+          platforms: linux/amd64,linux/arm64
+          outputs: type=image,name=${{ needs.version.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          build-args: |
+            OVERWATCH_VERSION=${{ needs.version.outputs.version }}
+            OVERWATCH_REVISION=${{ github.sha }}
+      # Renamed: upload-artifact skips dotfiles, and a downloaded dotfile is easily lost from sight.
+      - name: Collect the install files
+        run: |
+          mkdir server-files
+          cp docker/compose.yml server-files/compose.yml
+          cp docker/.env.example server-files/env.example
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installers-server
+          if-no-files-found: error
+          path: server-files/
+
+  # The published image itself, by digest, on each CPU it is for.
+  server-image-test:
+    needs: [version, server-image]
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ${{ needs.version.outputs.image }}@${{ needs.server-image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - run: docker pull "$IMAGE"
+      - run: docker/smoke-test.sh "$IMAGE"
+
   release:
-    needs: [version, build, build-linux]
+    needs: [version, build, build-linux, server-image, server-image-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: write
     steps:
       - uses: actions/download-artifact@v8
         with:
           pattern: installers*
           merge-multiple: true
           path: installers
+      - name: Check that every file is there
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          ls -l installers
+          # Fail if any expected file is missing rather than publishing a partial release.
+          for f in "OverWatch-$VERSION-"{arm64.dmg,x64.dmg,x64.exe,arm64.deb} compose.yml env.example; do
+            test -f "installers/$f"
+          done
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # Only now, so a version never names an image that has not passed its tests.
+      - name: Tag the server image with its exact version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          IMAGE: ${{ needs.version.outputs.image }}
+          DIGEST: ${{ needs.server-image.outputs.digest }}
+        run: docker buildx imagetools create --tag "$IMAGE:$VERSION" "$IMAGE@$DIGEST"
       - name: Create the release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
           VERSION: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          IMAGE: ${{ needs.version.outputs.image }}
           PAGES: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
         run: |
-          ls -l installers
-          # Fail if any expected installer is missing rather than publishing a partial release.
-          for f in arm64.dmg x64.dmg x64.exe arm64.deb; do
-            test -f "installers/OverWatch-$VERSION-$f"
-          done
-          (cd installers && sha256sum OverWatch-* > SHA256SUMS.txt)
+          (cd installers && sha256sum OverWatch-* compose.yml env.example > SHA256SUMS.txt)
+          # compose.yml follows the stable major version, which is not this build.
+          server_note=""
+          if [ "$PRERELEASE" = "true" ]; then
+            server_note=" This is a test build and \`compose.yml\` installs the stable version unless told otherwise: to run this one, set \`OVERWATCH_IMAGE=$IMAGE:$VERSION\` in \`.env\`, or \`$IMAGE:main\` to follow the newest test build."
+          fi
           cat > notes.md <<NOTES
           | Computer | Installer |
           |---|---|
@@ -159,6 +267,8 @@ jobs:
           | Raspberry Pi 5 (64-bit Raspberry Pi OS) | \`OverWatch-$VERSION-arm64.deb\` |
 
           The builds aren't code-signed yet, so the first launch needs one extra step: see [Install](https://github.com/$REPO#install) in the README.
+
+          **OverWatch Server**, for iPads and browsers: \`$IMAGE:$VERSION\`. Install it with \`compose.yml\` and \`env.example\` below: see the [server guide](https://github.com/$REPO/blob/v$VERSION/docs/SERVER.md).$server_note
 
           [User guide]($PAGES/guide.html) · [Brochure]($PAGES/brochure.html)
           NOTES
@@ -172,5 +282,40 @@ jobs:
             # Creates the tag on the built commit.
             gh release create "v$VERSION" installers/* "${args[@]}" --target "$SHA" --prerelease
           else
-            gh release create "v$VERSION" installers/* "${args[@]}" --verify-tag --latest
+            # Not for a fix to an older version: the server guide downloads its files from "Latest".
+            newest="$({ echo "v$VERSION"; gh release list --repo "$REPO" --limit 1000 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName'; } | sort -V | tail -n 1)"
+            latest=false
+            if [ "$newest" = "v$VERSION" ]; then latest=true; fi
+            gh release create "v$VERSION" installers/* "${args[@]}" --verify-tag --latest="$latest"
           fi
+      # After the release exists, so that an older run finishing later sees it. A re-run of an old
+      # release must not take the tags back either: they move only if no newer release is published.
+      - name: Move the server image's tags
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          IMAGE: ${{ needs.version.outputs.image }}
+          DIGEST: ${{ needs.server-image.outputs.digest }}
+        run: |
+          released="$(gh release list --repo "$REPO" --limit 1000 --exclude-drafts --json tagName --jq '.[].tagName')"
+          # The newest of this version and the released ones that match a pattern.
+          newest() { { echo "$1"; sed -nE "s/$2/\\1/p" <<<"$released"; } | sort -V | tail -n 1; }
+          tags=()
+          if [ "$PRERELEASE" = "true" ]; then
+            run="${VERSION##*.}"
+            if [ "$(newest "$run" '^v.*-main\.([0-9]+)$')" = "$run" ]; then tags+=(main); fi
+          else
+            major="${VERSION%%.*}"
+            if [ "$(newest "$VERSION" "^v($major\.[0-9]+\.[0-9]+)\$")" = "$VERSION" ]; then tags+=("$major"); fi
+            if [ "$(newest "$VERSION" '^v([0-9]+\.[0-9]+\.[0-9]+)$')" = "$VERSION" ]; then tags+=(latest); fi
+          fi
+          if [ "${#tags[@]}" -eq 0 ]; then
+            echo "A newer release is out: no tag moved."
+            exit 0
+          fi
+          for tag in "${tags[@]}"; do
+            docker buildx imagetools create --tag "$IMAGE:$tag" "$IMAGE@$DIGEST"
+          done

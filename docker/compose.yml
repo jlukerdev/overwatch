@@ -1,12 +1,17 @@
 # OverWatch Server on one computer: Docker Engine (Raspberry Pi) or Docker Desktop (Windows, Mac).
+# The full guide: https://github.com/jlukerdev/overwatch/blob/main/docs/SERVER.md
 #
-#   1. cp .env.example .env, and set OVERWATCH_HOSTS in it.
+#   1. Put this file (compose.yml) and env.example, both from the same release, in a folder of their
+#      own. Copy env.example to .env and set OVERWATCH_HOSTS in it.
+#      (In the source repository env.example is docker/.env.example.)
 #   2. Create the key, once, in this folder:
 #        macOS, Linux:  (umask 077; set -C; head -c 32 /dev/urandom | base64 > overwatch_key)
 #        PowerShell:    $b = [byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); New-Item overwatch_key -ItemType File -Value ([Convert]::ToBase64String($b))
 #      Neither replaces a key that is already there. Without its key, the saved API key, tokens and
 #      certificates in /data cannot be read again: keep a copy, away from any copy of /data.
-#   3. docker compose up -d --build, then `docker compose logs` shows the setup code.
+#   3. docker compose up -d, then `docker compose logs` shows the setup code.
+#
+# To update: docker compose pull, then docker compose up -d. The data and the key stay.
 #
 # Who can read the key: Compose mounts a file secret as it is on the host (it ignores uid, gid and
 # mode for these), and the server runs as uid 1000, not root.
@@ -20,9 +25,7 @@ name: overwatch
 
 services:
   overwatch:
-    image: ${OVERWATCH_IMAGE:-overwatch-server:local}
-    build:
-      context: ..
+    image: ${OVERWATCH_IMAGE:-ghcr.io/jlukerdev/overwatch-server:2}
     ports:
       - '${OVERWATCH_HTTPS_PORT:-443}:8443'
     environment:

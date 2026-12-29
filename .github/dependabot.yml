@@ -16,6 +16,15 @@ updates:
       # Remove once they do.
       - dependency-name: typescript
         update-types: ['version-update:semver-major']
+  # The server image's Node base image (Dockerfile): a new digest of the same tag.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Node 24 (.nvmrc), like the rest of the app.
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:

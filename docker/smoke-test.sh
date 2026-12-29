@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts a built server image through docker/compose.yml with a throwaway key and volume, checks what
-# must be true of every image, and removes all of it. CI runs it on the amd64 image.
+# must be true of every image, and removes all of it. CI runs it on the amd64 image, and a release on
+# the published image, on both CPUs.
 #
 #   docker/smoke-test.sh <image>
 set -euo pipefail

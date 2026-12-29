@@ -10,6 +10,7 @@
 #
 # The Node image is pinned by digest (the multi-platform index). To update it, take the new one from
 # `docker buildx imagetools inspect node:24-trixie-slim` and change all three lines.
+# Dependabot does the same (.github/dependabot.yml).
 
 FROM --platform=$BUILDPLATFORM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS build
 WORKDIR /src

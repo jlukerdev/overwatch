@@ -211,7 +211,7 @@ export function setupCodeText(code: string, env: Pick<ServerEnv, 'hosts' | 'publ
     `\nTo pair the first device, open ${hostUrl(env.hosts[0], env.publicPort)} on it and enter this setup code:\n\n` +
     `    ${code}\n\n` +
     'It works once, for 10 minutes, and makes that device an Editor.\n' +
-    'For a new code, run the "setup-code" command of this server.\n\n'
+    'For a new code: docker compose exec overwatch node /app/server/index.js setup-code\n\n'
   )
 }
 

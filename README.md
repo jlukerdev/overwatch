@@ -1,6 +1,6 @@
 # OverWatch
 
-A desktop app for macOS, Windows and Raspberry Pi OS that shows your UniFi Protect cameras live, in grid layouts you design. It can also unlock UniFi Access doors. Without a UniFi console, it can show any camera that has an RTSP address instead.
+A desktop app for macOS, Windows and Raspberry Pi OS that shows your UniFi Protect cameras live, in grid layouts you design. It can also unlock UniFi Access doors. Without a UniFi console, it can show any camera that has an RTSP address instead. For iPads and other browsers on your network there is also [OverWatch Server](#overwatch-server).
 
 OverWatch talks straight to your UniFi console over your local network, using Ubiquiti's official Protect Integration API, or straight to your RTSP cameras. It has no cloud service, no account and no telemetry.
 
@@ -98,6 +98,14 @@ Installing a newer version over an older one keeps your Views and settings.
 
 **Raspberry Pi notes.** The Pi 5 decodes video on its processor, so keep big grids on low quality. On Raspberry Pi OS, OverWatch does not use the desktop keyring, so it can start after an automatic login without asking for a keyring password. Your API key and stream addresses are saved with only basic protection, and Settings shows a warning saying so: anyone who can read your files could read them.
 
+## OverWatch Server
+
+New in v2.0.0. OverWatch Server runs in Docker on one computer that stays on: a Raspberry Pi 5, a Windows 11 PC or a Mac. iPads and other computers on your network open it in a browser, share one set of cameras and Views, and can unlock doors. The desktop app does not need it.
+
+Each device is paired once with a one-time code, as an **Editor** or as **View-only**. Every paired device can use the doors. The server is for your own network only: do not make it reachable from the internet.
+
+To install it, follow the [server guide](docs/SERVER.md). It also covers pairing an iPad, updates, and backup.
+
 ## First run
 
 OverWatch opens on Settings:
@@ -129,11 +137,14 @@ In RTSP streams mode:
 
 ## Privacy and security
 
-- Your API key, token and RTSP stream addresses are encrypted with the operating system's keystore (Keychain on macOS, DPAPI on Windows, on Raspberry Pi OS only basic protection, see Raspberry Pi notes). They are never shown again once saved, and on macOS and Windows never stored in plain text.
-- OverWatch connects only to your console, or in RTSP streams mode only to the stream addresses you entered. Video is relayed by a bundled [go2rtc](https://github.com/AlexxIT/go2rtc) that listens on this computer only.
+- In the desktop app, your API key, token and RTSP stream addresses are encrypted with the operating system's keystore (Keychain on macOS, DPAPI on Windows, on Raspberry Pi OS only basic protection, see Raspberry Pi notes). They are never shown again once saved, and on macOS and Windows never stored in plain text.
+- OverWatch Server encrypts them with a key file that you make when you install it and that is kept apart from its data. Browsers never receive them.
+- OverWatch connects only to your console, or in RTSP streams mode only to the stream addresses you entered. Video is relayed by a bundled [go2rtc](https://github.com/AlexxIT/go2rtc) that listens on this computer only. OverWatch Server passes the video on to paired devices, over HTTPS.
 - Every door unlock needs you to press a button, and each attempt is written to a local log.
 
 ## Log files
+
+This is for the desktop app; for OverWatch Server, see [Problems](docs/SERVER.md#9-problems) in its guide.
 
 If something goes wrong, choose **Help → Show Log Files** to open the folder with OverWatch's logs. It is in `~/Library/Application Support/View Protect/logs` on macOS and `%APPDATA%\View Protect\logs` on Windows.
 
